@@ -4,6 +4,7 @@ CREATE ROLE service_role NOLOGIN;
 CREATE TABLE usuarios(id uuid PRIMARY KEY,grupo_id uuid,activo boolean,rol text);
 CREATE TABLE contrapartes(id uuid PRIMARY KEY,grupo_id uuid);
 CREATE TABLE conciliaciones(id uuid PRIMARY KEY,contraparte_id uuid,usuario_id uuid,estado text,cerrado_por uuid,cerrado_fecha timestamptz,observacion_cierre text,aprobado_por text,aprobado_fecha date,observacion_aprobacion text);
+ALTER TABLE conciliaciones ADD COLUMN reabierto_por uuid, ADD COLUMN reabierto_fecha timestamptz;
 CREATE TABLE firmas_conciliacion(conciliacion_id uuid,usuario_id uuid,tipo_firma text,hash_contenido text,firmado_en timestamptz,password_verified boolean);
 CREATE TABLE conciliacion_historial(conciliacion_id uuid,usuario_id uuid,estado_anterior text,estado_nuevo text,accion text,observacion text,created_at timestamptz,CHECK(observacion IS DISTINCT FROM 'inject_failure'));
 CREATE TABLE audit_log(usuario_id uuid,grupo_id uuid,accion text,entidad text,entidad_id uuid,metadata jsonb,created_at timestamptz);
@@ -25,4 +26,14 @@ SELECT d002_transicion_conciliacion('30000000-0000-0000-0000-000000000001','0000
 DO $$ BEGIN
  IF (SELECT estado FROM conciliaciones) <> 'aprobado' OR (SELECT count(*) FROM firmas_conciliacion WHERE password_verified AND length(hash_contenido)=64) <> 2 OR (SELECT count(*) FROM conciliacion_historial) <> 2 OR (SELECT count(*) FROM audit_log) <> 2 THEN RAISE EXCEPTION 'Incomplete transition'; END IF;
 END $$;
+DO $ BEGIN
+ BEGIN PERFORM d002_transicion_conciliacion('30000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000001','reabierto','unauthorized'); RAISE EXCEPTION 'Operative reopened'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM d002_transicion_conciliacion('30000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002','reabierto',' '); RAISE EXCEPTION 'Blank reason accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM d002_transicion_conciliacion('30000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002','reabierto','inject_failure'); RAISE EXCEPTION 'Failure not injected'; EXCEPTION WHEN check_violation THEN NULL; END;
+ IF (SELECT estado FROM conciliaciones) <> 'aprobado' OR (SELECT count(*) FROM firmas_conciliacion) <> 2 THEN RAISE EXCEPTION 'Reopen rollback failed'; END IF;
+END $;
+SELECT d002_transicion_conciliacion('30000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002','reabierto','documented reason');
+DO $ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM conciliaciones WHERE estado='reabierto' AND reabierto_por='00000000-0000-0000-0000-000000000002' AND reabierto_fecha IS NOT NULL AND aprobado_por IS NULL AND cerrado_por IS NULL) OR (SELECT count(*) FROM firmas_conciliacion) <> 2 OR (SELECT count(*) FROM conciliacion_historial) <> 3 OR (SELECT count(*) FROM audit_log) <> 3 THEN RAISE EXCEPTION 'Reopen evidence incomplete'; END IF;
+END $;
 RESET ROLE;

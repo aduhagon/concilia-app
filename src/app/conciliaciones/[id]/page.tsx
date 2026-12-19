@@ -6,12 +6,10 @@ import { useEffect, useState } from "react"
 import { useParams } from "next/navigation"
 import Link from "next/link"
 import { supabase } from "@/lib/supabase-client"
-import { registrar } from "@/lib/auditoria"
 import type { AjusteManual, MovimientoResultado, StatusPendiente } from "@/types"
 import { STATUS_LABELS } from "@/types"
 import { ArrowLeft, CheckCircle2, AlertCircle, FileSpreadsheet, Calendar, User, Lock, Unlock, ChevronDown, History, Printer, Shield, KeyRound, ArrowRight } from "lucide-react"
 import { useToast } from "@/components/Toast"
-import { mensajeError } from "@/lib/errores"
 
 type Conciliacion = {
   id: string
@@ -255,214 +253,64 @@ export default function DetalleConciliacionPage() {
     cargar()
   }, [params.id])
 
-  async function calcularHashConciliacion(c: Conciliacion, pendientes: MovGuardado[]): Promise<string> {
-    const contenido = {
-      id: c.id,
-      saldos: {
-        compania_ars: c.saldo_final_compania_ars,
-        compania_usd: c.saldo_final_compania_usd,
-        contraparte_ars: c.saldo_final_contraparte_ars,
-        contraparte_usd: c.saldo_final_contraparte_usd,
-      },
-      tc_cierre: c.tc_cierre,
-      diferencia: c.diferencia_final_ars,
-      pendientes_count: pendientes.length,
-      pendientes_ids: pendientes.map(m => m.id).sort(),
-      ajustes: c.ajustes_manuales,
-      clasificacion: c.clasificacion_pendientes,
-    }
-    const texto = JSON.stringify(contenido)
-    const buf = new TextEncoder().encode(texto)
-    const hashBuf = await crypto.subtle.digest("SHA-256", buf)
-    return Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, "0")).join("")
-  }
-
   async function ejecutarAccion(accion: "cerrado_operativo" | "aprobado" | "reabierto") {
-    if (!c || !usuarioActual) return
-
-    const requierePassword = accion === "cerrado_operativo" || accion === "aprobado"
-    if (requierePassword) {
-      if (!password) {
-        setErrorPassword("Debés ingresar tu contraseña para firmar")
-        return
-      }
-      setErrorPassword(null)
-    }
-
+    if (!c || !usuarioActual || accionando) return
+    if (!password) { setErrorPassword("Debés ingresar tu contraseña"); return }
+    if (accion === "reabierto" && !causaReapertura) return
+    setErrorPassword(null)
     setAccionando(true)
-
-    let passwordVerified = false
-    if (requierePassword) {
-      const { data: { user } } = await supabase.auth.getUser()
-      if (!user?.email) {
-        setErrorPassword("No se pudo identificar el usuario")
-        setAccionando(false)
+    const motivo = accion === "reabierto"
+      ? [causaReapertura, observacion.trim()].filter(Boolean).join(": ")
+      : observacion.trim()
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      if (!session?.access_token) {
+        setErrorPassword("Sesión vencida. Volvé a iniciar sesión.")
         return
       }
-      const { error: errAuth } = await supabase.auth.signInWithPassword({
-        email: user.email,
-        password,
+      const response = await fetch("/api/conciliaciones/transicion", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + session.access_token },
+        body: JSON.stringify({ id: c.id, accion, password, observacion: motivo }),
+        cache: "no-store",
       })
-      if (errAuth) {
-        setErrorPassword("Contraseña incorrecta")
-        setAccionando(false)
+      if (!response.ok) {
+        if (response.status === 401 || response.status === 403) setErrorPassword("No se pudo validar tu identidad o contraseña")
+        else toast.show("No se pudo completar la transición. Actualizá la pantalla antes de reintentar.", "error")
         return
       }
-      passwordVerified = true
-    }
-
-    const estadoAnterior = c.estado
-    const ahora = new Date().toISOString()
-
-    const updates: Record<string, unknown> = { estado: accion }
-    if (accion === "cerrado_operativo") {
-      updates.cerrado_por = usuarioActual.id
-      updates.cerrado_fecha = ahora
-      updates.observacion_cierre = observacion || null
-    } else if (accion === "aprobado") {
-      updates.aprobado_por = usuarioActual.id
-      updates.aprobado_fecha = ahora
-      updates.observacion_aprobacion = observacion || null
-    } else if (accion === "reabierto") {
-      updates.reabierto_por = usuarioActual.id
-      updates.reabierto_fecha = ahora
-      // causa raíz: si hay categoría la prefijamos en la observación
-      if (causaReapertura) {
-        const obsCompleta = causaReapertura + (observacion ? `: ${observacion}` : "")
-        updates.observacion_cierre = obsCompleta
+      // Critical writes are atomic on the server. Notifications remain a separate best-effort operation.
+      const nombreContraparte = c.contrapartes?.nombre ?? ""
+      const conciliadorId = (c as any).contrapartes?.conciliador_id ?? null
+      try {
+        let notificationError = null
+        if (accion === "cerrado_operativo") {
+          const result = await supabase.rpc("crear_notificaciones_cierre", {
+            p_conciliacion_id: c.id, p_operativo_id: usuarioActual.id,
+            p_operativo_nombre: usuarioActual.nombre, p_contraparte: nombreContraparte, p_periodo: c.periodo_label ?? null,
+          })
+          notificationError = result.error
+        } else if (conciliadorId) {
+          const args = { p_conciliacion_id: c.id, p_supervisor_id: usuarioActual.id,
+            p_supervisor_nombre: usuarioActual.nombre, p_contraparte: nombreContraparte,
+            p_periodo: c.periodo_label ?? null, p_conciliador_id: conciliadorId }
+          const result = accion === "aprobado"
+            ? await supabase.rpc("crear_notificacion_aprobacion", args)
+            : await supabase.rpc("crear_notificacion_reapertura", { ...args, p_motivo: motivo })
+          notificationError = result.error
+        }
+        if (notificationError) toast.show("Transición registrada; no se pudo enviar la notificación.", "error")
+      } catch {
+        toast.show("Transición registrada; no se pudo enviar la notificación.", "error")
       }
-    }
-
-    // 1. Update de estado. Es la operación base: si falla, no seguimos —
-    //    nada quedó cambiado, así que abortamos limpio.
-    const { error: errUpdate } = await supabase
-      .from("conciliaciones")
-      .update(updates)
-      .eq("id", c.id)
-
-    if (errUpdate) {
-      toast.show(mensajeError(errUpdate, "No se pudo cambiar el estado de la conciliación"), "error")
+      // Reload the authoritative state, including new signatures and history.
+      window.location.reload()
+    } catch {
+      toast.show("No se pudo confirmar el resultado. Actualizá la pantalla antes de reintentar.", "error")
+    } finally {
+      setPassword("")
       setAccionando(false)
-      return
     }
-
-    await registrar(supabase, {
-      accion: "conciliacion_estado",
-      tabla_afectada: "conciliaciones",
-      registro_id: c.id,
-      valor_anterior: { estado: estadoAnterior },
-      valor_nuevo: { estado: accion },
-      observacion: observacion || undefined,
-    })
-
-    // 2. Historial de estados (auditoría). El estado ya cambió; si esto falla
-    //    no revertimos, pero avisamos para que quede registro del problema.
-    const { error: errHist } = await supabase
-      .from("conciliacion_historial")
-      .insert({
-        conciliacion_id: c.id,
-        usuario_id: usuarioActual.id,
-        estado_anterior: estadoAnterior,
-        estado_nuevo: accion,
-        accion,
-        observacion: observacion || null,
-      })
-
-    if (errHist) {
-      toast.show("El estado se cambió, pero no se pudo registrar en el historial.", "error")
-    }
-
-    // 3. Firma digital. Es lo MÁS crítico: si el estado ya cambió a cerrado/
-    //    aprobado pero la firma no se guardó, la conciliación queda "firmada"
-    //    sin respaldo. Avisamos de forma explícita y fuerte.
-    if (requierePassword && passwordVerified) {
-      const hashContenido = await calcularHashConciliacion(c, pendientes)
-      const userAgent = navigator.userAgent
-      const { error: errFirma } = await supabase
-        .from("firmas_conciliacion")
-        .insert({
-          conciliacion_id: c.id,
-          usuario_id: usuarioActual.id,
-          tipo_firma: accion === "cerrado_operativo" ? "cierre_operativo" : "aprobacion_supervisor",
-          hash_contenido: hashContenido,
-          user_agent: userAgent.substring(0, 200),
-          password_verified: true,
-        })
-
-      if (errFirma) {
-        toast.show(
-          "⚠ El estado cambió pero la firma digital NO se guardó. Reabrí y volvé a firmar, o avisá a soporte.",
-          "error"
-        )
-      }
-    }
-
-    setPassword("")
-
-    const { data: cab } = await supabase
-      .from("conciliaciones")
-      .select("*, contrapartes(nombre, conciliador_id)")
-      .eq("id", c.id)
-      .single()
-    const { data: hist } = await supabase
-      .from("conciliacion_historial")
-      .select("id, usuario_id, estado_anterior, estado_nuevo, accion, observacion, created_at, usuarios(nombre)")
-      .eq("conciliacion_id", c.id)
-      .order("created_at", { ascending: false })
-
-    setC(cab as unknown as Conciliacion)
-    setHistorial((hist ?? []) as unknown as HistorialItem[])
-    setObservacion("")
-    setCausaReapertura("")
-    setMostrarModalCierre(false)
-    setMostrarModalAprobacion(false)
-    setMostrarModalReapertura(false)
-
-    const nombreContraparte = (cab as any)?.contrapartes?.nombre ?? ""
-    const periodo = c.periodo_label ?? null
-    const conciliadorId = (c as any).contrapartes?.conciliador_id ?? null
-
-    if (accion === "cerrado_operativo") {
-      await supabase.rpc("crear_notificaciones_cierre", {
-        p_conciliacion_id:   c.id,
-        p_operativo_id:      usuarioActual.id,
-        p_operativo_nombre:  usuarioActual.nombre,
-        p_contraparte:       nombreContraparte,
-        p_periodo:           periodo,
-      })
-    } else if (accion === "aprobado" && conciliadorId) {
-      await supabase.rpc("crear_notificacion_aprobacion", {
-        p_conciliacion_id:   c.id,
-        p_supervisor_id:     usuarioActual.id,
-        p_supervisor_nombre: usuarioActual.nombre,
-        p_contraparte:       nombreContraparte,
-        p_periodo:           periodo,
-        p_conciliador_id:    conciliadorId,
-      })
-    } else if (accion === "reabierto" && conciliadorId) {
-      await supabase.rpc("crear_notificacion_reapertura", {
-        p_conciliacion_id:   c.id,
-        p_supervisor_id:     usuarioActual.id,
-        p_supervisor_nombre: usuarioActual.nombre,
-        p_contraparte:       nombreContraparte,
-        p_periodo:           periodo,
-        p_conciliador_id:    conciliadorId,
-        p_motivo:            observacion || null,
-      })
-    }
-
-    if (accion === "cerrado_operativo") {
-      setBannerConfirmacion({ tipo: "cierre", nombreContraparte })
-      toast.show("✓ Conciliación cerrada y firmada", "ok")
-    } else if (accion === "aprobado") {
-      setBannerConfirmacion({ tipo: "aprobacion", nombreContraparte })
-      toast.show("✓ Conciliación aprobada", "ok")
-    } else if (accion === "reabierto") {
-      setBannerConfirmacion({ tipo: "reapertura", nombreContraparte })
-      toast.show("Conciliación reabierta", "info")
-    }
-
-    setAccionando(false)
   }
 
   async function crearReclamo() {
@@ -1407,9 +1255,15 @@ export default function DetalleConciliacionPage() {
                 placeholder="Descripción adicional para el operativo…"
               />
             </div>
+            <div>
+              <label className="label">Confirmá tu contraseña *</label>
+              <input type="password" autoComplete="current-password" value={password}
+                onChange={e => { setPassword(e.target.value); setErrorPassword(null) }} className="input w-full" />
+              {errorPassword && <div className="text-2xs text-danger mt-1">{errorPassword}</div>}
+            </div>
             <div className="flex gap-2 justify-end">
-              <button onClick={() => { setMostrarModalReapertura(false); setCausaReapertura("") }} className="btn btn-secondary">Cancelar</button>
-              <button onClick={() => ejecutarAccion("reabierto")} disabled={accionando || !causaReapertura} className="btn btn-secondary text-danger disabled:opacity-40">
+              <button onClick={() => { setMostrarModalReapertura(false); setCausaReapertura(""); setPassword(""); setErrorPassword(null) }} className="btn btn-secondary">Cancelar</button>
+              <button onClick={() => ejecutarAccion("reabierto")} disabled={accionando || !causaReapertura || !password} className="btn btn-secondary text-danger disabled:opacity-40">
                 <Unlock size={13} /> {accionando ? "Reabriendo…" : "Reabrir"}
               </button>
             </div>

@@ -47,3 +47,5 @@ jobs:
           END $$;
           SELECT version();
           SQL
+      - name: Execute identity RLS regression
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/d002/identity-fixture.sql

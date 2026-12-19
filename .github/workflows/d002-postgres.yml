@@ -61,6 +61,8 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -d d002_transition -f tests/d002/transition-fixture.sql
       - name: Execute atomic save model
         run: psql -X -v ON_ERROR_STOP=1 -f tests/d002/save-model.sql
+      - name: Execute concurrent save model
+        run: bash tests/d002/save-concurrency.sh
   application:
     if: github.ref == 'refs/heads/draft/concilia-d002-seguridad'
     runs-on: ubuntu-latest

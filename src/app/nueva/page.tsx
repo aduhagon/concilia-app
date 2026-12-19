@@ -2,11 +2,10 @@
 
 export const dynamic = "force-dynamic"
 
-import { useEffect, useState, useMemo } from "react"
+import { useEffect, useState, useMemo, useRef } from "react"
 import { useRouter } from "next/navigation"
 import { supabase } from "@/lib/supabase-client"
 import { useUser } from "@/lib/user-context"
-import { registrar } from "@/lib/auditoria"
 import { leerExcel, normalizarCompania, normalizarContraparte, exportarResultadoExcel, obtenerInfoArchivo } from "@/lib/excel-parser"
 import { conciliar, type ResultadoConciliacionConLog } from "@/lib/motor-conciliacion"
 import { armarPapelConciliacion } from "@/lib/papel-conciliacion"
@@ -61,6 +60,8 @@ export default function NuevaConciliacionPage() {
   const procesando = etapa !== "idle" && etapa !== "listo" && etapa !== "error"
   const [error, setError] = useState<string | null>(null)
   const [guardando, setGuardando] = useState(false)
+  const saveLock = useRef(false)
+  const saveRequestId = useRef<string | null>(null)
   const [conciliacionGuardadaId, setConciliacionGuardadaId] = useState<string | null>(null)
 
   const toast = useToast()
@@ -207,52 +208,68 @@ export default function NuevaConciliacionPage() {
   }
 
   async function guardar() {
-    if (!resultado || !papel) return
+    if (!resultado || !papel || guardando || saveLock.current) return
+    saveLock.current = true
     setGuardando(true)
     try {
-      const cont = contrapartes.find((c) => c.id === contraparteId)
-      const cmpRawFilas: number = (window as any).__cmpRawFilas ?? 0
-      const contRawFilas: number = (window as any).__contRawFilas ?? 0
-
-      // ── Buscar o crear el período canónico ──
-      let periodoId: string | null = null
-      if (periodoLabel) {
-        const MESES = ["Enero","Febrero","Marzo","Abril","Mayo","Junio",
-                       "Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"]
-        const partes = periodoLabel.trim().split(" ")
-        const mesIdx = MESES.findIndex(m => m.toLowerCase() === partes[0]?.toLowerCase())
-        const anio = parseInt(partes[1])
-        if (mesIdx >= 0 && !isNaN(anio) && grupoId) {
-          const mes = mesIdx + 1
-          // Buscar período existente
-          const { data: periodoExistente } = await supabase
-            .from("periodos")
-            .select("id")
-            .eq("grupo_id", grupoId)
-            .eq("anio", anio)
-            .eq("mes", mes)
-            .maybeSingle()
-          if (periodoExistente) {
-            periodoId = periodoExistente.id
-          } else {
-            // Crear período nuevo
-            const fechaInicio = new Date(anio, mes - 1, 1).toISOString().slice(0, 10)
-            const fechaFin = new Date(anio, mes, 0).toISOString().slice(0, 10)
-            const labelCanon = `${MESES[mesIdx]} ${anio}`
-            const { data: nuevoPeriodo } = await supabase
-              .from("periodos")
-              .insert({ grupo_id: grupoId, label: labelCanon, anio, mes,
-                        fecha_inicio: fechaInicio, fecha_fin: fechaFin })
-              .select("id")
-              .single()
-            if (nuevoPeriodo) periodoId = nuevoPeriodo.id
-          }
-        }
+      if (!archivoCmp || !archivoCont || !grupoId || !cuentaProveedorId || !contraparteId)
+        throw new Error("Completá la cuenta, contraparte y ambos archivos de origen.")
+      const meses = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"]
+      const partes = periodoLabel.trim().split(/\s+/)
+      const mes = meses.findIndex(m => m.toLowerCase() === partes[0]?.toLowerCase()) + 1
+      const anio = Number(partes[1])
+      if (partes.length !== 2 || mes < 1 || !Number.isInteger(anio) || anio < 1900 || anio > 9999)
+        throw new Error("Seleccioná un período válido.")
+      const { data: periodo, error: periodoError } = await supabase.from("periodos")
+        .select("id,estado").eq("grupo_id",grupoId).eq("anio",anio).eq("mes",mes).maybeSingle()
+      if (periodoError || !periodo || periodo.estado !== "abierto")
+        throw new Error("El período debe existir y estar abierto antes de guardar.")
+      const periodoId = periodo.id
+      const { data: { session }, error: sessionError } = await supabase.auth.getSession()
+      if (sessionError || !session) throw new Error("Sesión vencida. Volvé a ingresar.")
+      const [infoCmp, infoCont] = await Promise.all([
+        obtenerInfoArchivo(archivoCmp, (window as any).__cmpRawFilas ?? 0),
+        obtenerInfoArchivo(archivoCont, (window as any).__contRawFilas ?? 0),
+      ])
+      const id = saveRequestId.current ?? (saveRequestId.current = crypto.randomUUID())
+      const sourceIds = { compania: crypto.randomUUID(), contraparte: crypto.randomUUID() }
+      const ids = new Map<string,string>()
+      for (const m of resultado.movimientos) {
+        if (ids.has(m.id_unico)) throw new Error("El resultado contiene identificadores de movimiento repetidos.")
+        ids.set(m.id_unico, crypto.randomUUID())
       }
-
-      const { data: nueva, error: errSave } = await supabase
-        .from("conciliaciones")
-        .insert({
+      const movimientos = resultado.movimientos.map(m => ({
+        id: ids.get(m.id_unico),
+        archivo_fuente_id: m.origen === "compania" ? sourceIds.compania : sourceIds.contraparte,
+        origen: m.origen, fecha: m.fecha?.toISOString().slice(0,10),
+        tipo_original: m.tipo_original, tipo_normalizado: m.tipo_normalizado,
+        comprobante_raw: m.comprobante_raw, clave_calculada: m.clave_calculada,
+        importe_ars: m.importe_ars, importe_usd: m.importe_usd, moneda: m.moneda, descripcion: m.descripcion,
+        estado_conciliacion: m.estado === "pendiente" ? (clasificacion[m.id_unico] ?? "pendiente") : m.estado,
+      }))
+      const archivos = (["compania","contraparte"] as const).map(origen => {
+        const info = origen === "compania" ? infoCmp : infoCont
+        return { id: sourceIds[origen], origen, nombre_original: info.nombre_archivo,
+          hash_sha256: info.hash_sha256, filas_detectadas: info.filas_raw,
+          filas_procesadas: movimientos.filter(m => m.origen === origen).length }
+      })
+      const agrupaciones = (resultado.sugerencias_agrupadas ?? []).filter(s => sugerenciasAceptadas.has(s.id_unico)).map(s => {
+        const n = s.movs_lado_n.map(k => ids.get(k))
+        const uno = ids.get(s.mov_lado_1)
+        if (!uno || !n.length || n.some(k => !k)) throw new Error("Agrupación con movimientos inexistentes.")
+        return { tipo:s.tipo,movs_lado_n:n,mov_lado_1:uno,total_lado_n_ars:s.total_lado_n_ars,
+          total_lado_n_usd:s.total_lado_n_usd,importe_lado_1_ars:s.importe_lado_1_ars,
+          importe_lado_1_usd:s.importe_lado_1_usd,diferencia_ars:s.diferencia_ars,
+          diferencia_usd:s.diferencia_usd,score_confianza:s.score_confianza }
+      })
+      const decisiones = (resultado.decisiones ?? []).map(d => ({
+        nivel_match:d.nivel_match,criterio:d.criterio,score_confianza:d.score_confianza,
+        clave_compania:d.clave_compania ?? null,clave_contraparte:d.clave_contraparte ?? null,
+        candidatos_evaluados:d.candidatos_evaluados,candidatos_descartados:d.candidatos_descartados ?? null,
+      }))
+      const response = await fetch("/api/conciliaciones/guardar", {
+        method:"POST", redirect:"error", headers:{"Content-Type":"application/json",Authorization:`Bearer ${session.access_token}`},
+        body:JSON.stringify({ id, header:{
           contraparte_id: contraparteId,
           cuenta_proveedor_id: cuentaProveedorId || null,
           periodo_label: periodoLabel,
@@ -269,150 +286,15 @@ export default function NuevaConciliacionPage() {
           diferencia_final_ars: papel.diferencia_sin_explicar_ars,
           ajustes_manuales: ajustes,
           clasificacion_pendientes: clasificacion,
-          firmado_por: firmadoPor || null,
-          firmado_fecha: firmadoPor ? new Date().toISOString().slice(0, 10) : null,
-          aprobado_por: aprobadoPor || null,
-          aprobado_fecha: aprobadoPor ? new Date().toISOString().slice(0, 10) : null,
-          estado: "finalizada",
           resumen: resultado.resumen,
-        })
-        .select()
-        .single()
 
-      if (errSave || !nueva) {
-        alert("Error al guardar: " + (errSave?.message ?? "desconocido"))
-        return
-      }
-
-      await registrar(supabase, {
-        accion: "conciliacion_creada",
-        tabla_afectada: "conciliaciones",
-        registro_id: nueva.id,
-        valor_nuevo: { contraparte_id: nueva.contraparte_id, periodo_label: nueva.periodo_label },
+        }, archivos,movimientos,agrupaciones,decisiones })
       })
-
-      const pendientes = resultado.movimientos.filter((m) => m.estado === "pendiente")
-
-      const sugAceptadas = (resultado.sugerencias_agrupadas ?? []).filter(s => sugerenciasAceptadas.has(s.id_unico))
-      const idsUnicosAgrupados = new Set<string>()
-      for (const s of sugAceptadas) {
-        s.movs_lado_n.forEach(id => idsUnicosAgrupados.add(id))
-        idsUnicosAgrupados.add(s.mov_lado_1)
-      }
-      const movsAgrupados = resultado.movimientos.filter(m => idsUnicosAgrupados.has(m.id_unico))
-      const mapIdUnicoAReal: Record<string, string> = {}
-      const todosAGuardar = [...pendientes, ...movsAgrupados]
-
-      if (todosAGuardar.length > 0) {
-        const filas = todosAGuardar.map((m) => ({
-          conciliacion_id: nueva.id,
-          origen: m.origen,
-          fecha: m.fecha?.toISOString().slice(0, 10),
-          tipo_original: m.tipo_original,
-          tipo_normalizado: m.tipo_normalizado,
-          comprobante_raw: m.comprobante_raw,
-          clave_calculada: m.clave_calculada,
-          importe_ars: m.importe_ars,
-          importe_usd: m.importe_usd,
-          moneda: m.moneda,
-          descripcion: m.descripcion,
-          estado_conciliacion: m.estado === "conciliado"
-            ? "conciliado"
-            : (clasificacion[m.id_unico] ?? "pendiente"),
-          match_id: null,
-        }))
-
-        const { data: movsInsertados, error: errMovs } = await supabase
-          .from("movimientos")
-          .insert(filas)
-          .select("id")
-
-        if (errMovs) {
-          toast.show(`Guardado parcial: falló el detalle (${errMovs.message})`, "error")
-          return
-        }
-
-        if (movsInsertados) {
-          todosAGuardar.forEach((m, idx) => {
-            if (movsInsertados[idx]) mapIdUnicoAReal[m.id_unico] = movsInsertados[idx].id
-          })
-        }
-      }
-
-      if (sugAceptadas.length > 0) {
-        try {
-          const { data: { user } } = await supabase.auth.getUser()
-          const usuarioId = user?.id ?? null
-          const ahoraIso = new Date().toISOString()
-
-          const filasAgrupadas = sugAceptadas
-            .map(s => {
-              const movsN_uuids = s.movs_lado_n.map(id => mapIdUnicoAReal[id]).filter(Boolean)
-              const movUno_uuid = mapIdUnicoAReal[s.mov_lado_1]
-              if (movsN_uuids.length === 0 || !movUno_uuid) return null
-              return {
-                conciliacion_id: nueva.id,
-                tipo: s.tipo,
-                movs_lado_n: movsN_uuids,
-                mov_lado_1: movUno_uuid,
-                total_lado_n_ars: s.total_lado_n_ars,
-                total_lado_n_usd: s.total_lado_n_usd,
-                importe_lado_1_ars: s.importe_lado_1_ars,
-                importe_lado_1_usd: s.importe_lado_1_usd,
-                diferencia_ars: s.diferencia_ars,
-                diferencia_usd: s.diferencia_usd,
-                estado: "aceptado" as const,
-                score_confianza: s.score_confianza,
-                aceptado_por: usuarioId,
-                aceptado_en: ahoraIso,
-              }
-            })
-            .filter(Boolean)
-
-          if (filasAgrupadas.length > 0) {
-            await supabase.from("matches_agrupados").insert(filasAgrupadas as any)
-          }
-        } catch (e) {
-          console.error("Error guardando matches agrupados:", e)
-        }
-      }
-
-      if (archivoCmp && archivoCont) {
-        try {
-          const { data: { user } } = await supabase.auth.getUser()
-          const [infoCmp, infoCont] = await Promise.all([
-            obtenerInfoArchivo(archivoCmp, cmpRawFilas),
-            obtenerInfoArchivo(archivoCont, contRawFilas),
-          ])
-          const pendientesLocal = resultado.movimientos.filter((m) => m.estado === "pendiente")
-          await supabase.from("archivos_fuente").insert([
-            { conciliacion_id: nueva.id, usuario_id: user?.id, origen: "compania", ...infoCmp, filas_procesadas: pendientesLocal.filter(m => m.origen === "compania").length },
-            { conciliacion_id: nueva.id, usuario_id: user?.id, origen: "contraparte", ...infoCont, filas_procesadas: pendientesLocal.filter(m => m.origen === "contraparte").length },
-          ])
-        } catch { /* no bloquear si falla el hash */ }
-      }
-
-      if (resultado.decisiones && resultado.decisiones.length > 0) {
-        try {
-          const decisionesDb = resultado.decisiones.slice(0, 500).map(d => ({
-            conciliacion_id: nueva.id,
-            nivel_match: d.nivel_match,
-            criterio: d.criterio,
-            score_confianza: d.score_confianza,
-            clave_compania: d.clave_compania ?? null,
-            clave_contraparte: d.clave_contraparte ?? null,
-            candidatos_evaluados: d.candidatos_evaluados,
-            candidatos_descartados: d.candidatos_descartados ?? null,
-          }))
-          await supabase.from("motor_decisiones").insert(decisionesDb)
-        } catch { /* no bloquear si falla el log */ }
-      }
-
-      const pendientesCount = resultado.movimientos.filter((m) => m.estado === "pendiente").length
-      const cantAgrupados = sugAceptadas.length
-      const msgAgrupados = cantAgrupados > 0 ? ` + ${cantAgrupados} match(es) agrupado(s)` : ""
-      // Mostrar banner con CTA al detalle
-      setConciliacionGuardadaId(nueva.id)
+      const payload = await response.json()
+      if (!response.ok || payload?.ok !== true || payload.id !== id)
+        throw new Error(payload?.error ?? "No se pudo confirmar el guardado.")
+      setConciliacionGuardadaId(id)
+      saveRequestId.current = null
       clearContraparteId()
       clearCuentaProveedorId()
       clearPeriodo()
@@ -424,7 +306,10 @@ export default function NuevaConciliacionPage() {
       setArchivoCmp(null)
       setArchivoCont(null)
       setResultado(null)
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : "No se pudo confirmar el guardado.", "error")
     } finally {
+      saveLock.current = false
       setGuardando(false)
     }
   }

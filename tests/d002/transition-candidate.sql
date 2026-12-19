@@ -14,13 +14,17 @@ BEGIN
  UPDATE public.conciliaciones SET estado=p_accion,cerrado_por=p_actor,cerrado_fecha=ts,observacion_cierre=p_observacion WHERE id=p_id;
  ELSIF p_accion='aprobado' AND r.estado='cerrado_operativo' AND u.rol IN ('supervisor','admin') AND r.usuario_id IS NOT NULL AND r.cerrado_por IS NOT NULL AND p_actor<>r.usuario_id AND p_actor<>r.cerrado_por THEN
  UPDATE public.conciliaciones SET estado=p_accion,aprobado_por=p_actor::text,aprobado_fecha=ts::date,observacion_aprobacion=p_observacion WHERE id=p_id;
+ ELSIF p_accion='reabierto' AND r.estado IN ('aprobado','cerrado_operativo') AND u.rol IN ('supervisor','admin') AND length(btrim(coalesce(p_observacion,'')))>0 THEN
+ UPDATE public.conciliaciones SET estado=p_accion,reabierto_por=p_actor,reabierto_fecha=ts,aprobado_por=NULL,aprobado_fecha=NULL,cerrado_por=NULL,cerrado_fecha=NULL WHERE id=p_id;
  ELSE
  RAISE EXCEPTION 'Transition denied' USING ERRCODE='42501';
  END IF;
  -- Header-only digest is intentionally provisional; full evidence digest required before release.
  SELECT encode(sha256(convert_to(to_jsonb(c)::text,'UTF8')),'hex') INTO h FROM public.conciliaciones c WHERE id=p_id;
+ IF p_accion <> 'reabierto' THEN
  INSERT INTO public.firmas_conciliacion(conciliacion_id,usuario_id,tipo_firma,hash_contenido,firmado_en,password_verified)
  VALUES(p_id,p_actor,CASE WHEN p_accion='aprobado' THEN 'aprobacion_supervisor' ELSE 'cierre_operativo' END,h,ts,true);
+ END IF;
  INSERT INTO public.conciliacion_historial(conciliacion_id,usuario_id,estado_anterior,estado_nuevo,accion,observacion,created_at)
  VALUES(p_id,p_actor,r.estado,p_accion,p_accion,p_observacion,ts);
  INSERT INTO public.audit_log(usuario_id,grupo_id,accion,entidad,entidad_id,metadata,created_at)

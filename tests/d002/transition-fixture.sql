@@ -11,11 +11,11 @@ CREATE TABLE audit_log(usuario_id uuid,grupo_id uuid,accion text,entidad text,en
 INSERT INTO usuarios VALUES ('00000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001',true,'operativo'),('00000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000001',true,'supervisor');
 INSERT INTO contrapartes VALUES ('20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001');
 INSERT INTO conciliaciones(id,contraparte_id,usuario_id,estado) VALUES ('30000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000001','finalizada');
-DO $ DECLARE t text; BEGIN
+DO $$ DECLARE t text; BEGIN
  FOREACH t IN ARRAY ARRAY['archivos_fuente','matches_agrupados','motor_decisiones','movimientos'] LOOP
  EXECUTE format('CREATE TABLE public.%I(id uuid PRIMARY KEY, conciliacion_id uuid REFERENCES public.conciliaciones(id), payload text)',t);
  END LOOP;
-END $;
+END $$;
 GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA public TO service_role;
 \ir transition-candidate.sql
 \ir real-schema-guard.sql
@@ -35,12 +35,12 @@ DO $$ BEGIN
 END $$;
 RESET ROLE;
 SET ROLE authenticated;
-DO $ BEGIN
+DO $$ BEGIN
  BEGIN UPDATE conciliaciones SET estado='reabierto',reabierto_por='00000000-0000-0000-0000-000000000002',reabierto_fecha=now(),aprobado_por=NULL,aprobado_fecha=NULL,cerrado_por=NULL,cerrado_fecha=NULL; RAISE EXCEPTION 'Direct reopen accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
-END $;
+END $$;
 RESET ROLE;
 SET ROLE service_role;
-DO $ BEGIN
+DO $$ BEGIN
  BEGIN PERFORM d002_transicion_conciliacion('30000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000001','reabierto','unauthorized'); RAISE EXCEPTION 'Operative reopened'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  BEGIN PERFORM d002_transicion_conciliacion('30000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002','reabierto',' '); RAISE EXCEPTION 'Blank reason accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  BEGIN PERFORM d002_transicion_conciliacion('30000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002','reabierto','inject_failure'); RAISE EXCEPTION 'Failure not injected'; EXCEPTION WHEN check_violation THEN NULL; END;

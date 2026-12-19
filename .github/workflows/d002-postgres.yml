@@ -55,3 +55,7 @@ jobs:
         run: psql -X -v ON_ERROR_STOP=1 -f tests/d002/approved-guard.sql
       - name: Execute actual-name guard regression
         run: psql -X -v ON_ERROR_STOP=1 -f tests/d002/real-schema-fixture.sql
+      - name: Execute service transition regression
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE d002_transition'
+          psql -X -v ON_ERROR_STOP=1 -d d002_transition -f tests/d002/transition-fixture.sql

@@ -1,0 +1,49 @@
+name: D002 isolated PostgreSQL
+on:
+  push:
+    branches: [draft/concilia-d002-seguridad]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  postgres:
+    if: github.ref == 'refs/heads/draft/concilia-d002-seguridad'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: d002
+          POSTGRES_PASSWORD: synthetic-only
+          POSTGRES_DB: d002_test
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U d002 -d d002_test" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: d002
+      PGPASSWORD: synthetic-only
+      PGDATABASE: d002_test
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify isolated database and rollback
+        run: |
+          psql -X -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$ BEGIN
+            IF current_database() <> 'd002_test' OR current_setting('server_version_num')::int / 10000 <> 17 THEN
+              RAISE EXCEPTION 'Unexpected database or version';
+            END IF;
+          END $$;
+          CREATE TABLE synthetic_probe(id integer PRIMARY KEY);
+          BEGIN;
+          INSERT INTO synthetic_probe VALUES (1);
+          ROLLBACK;
+          DO $$ BEGIN
+            IF EXISTS (SELECT 1 FROM synthetic_probe) THEN RAISE EXCEPTION 'Rollback failed'; END IF;
+          END $$;
+          SELECT version();
+          SQL

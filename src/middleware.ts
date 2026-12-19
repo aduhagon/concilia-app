@@ -4,7 +4,7 @@ import { NextResponse, type NextRequest } from "next/server"
 export async function middleware(request: NextRequest) {
   // This endpoint validates the bearer token and password independently on the server.
   // Do not turn API authentication failures into HTML login redirects.
-  if (request.nextUrl.pathname === "/api/conciliaciones/transicion") {
+  if (["/api/conciliaciones/transicion", "/api/conciliaciones/guardar"].includes(request.nextUrl.pathname)) {
     return NextResponse.next({ request })
   }
   let supabaseResponse = NextResponse.next({ request })

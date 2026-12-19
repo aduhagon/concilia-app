@@ -40,9 +40,45 @@ BEGIN
   h := h2;
  END LOOP;
 END $test$;
-GRANT SELECT,UPDATE ON conciliaciones TO authenticated;
+GRANT SELECT,INSERT,UPDATE ON conciliaciones TO authenticated;
+SET ROLE authenticated;
+DO $test$
+DECLARE target text;
+BEGIN
+ FOREACH target IN ARRAY ARRAY['cerrado_operativo','aprobado','reabierto'] LOOP
+  BEGIN
+   UPDATE conciliaciones SET estado=target;
+   RAISE EXCEPTION 'Direct protected transition accepted: %',target;
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  BEGIN
+   INSERT INTO conciliaciones(id,estado) VALUES(gen_random_uuid(),target);
+   RAISE EXCEPTION 'Direct protected insert accepted: %',target;
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ END LOOP;
+ IF (SELECT estado FROM conciliaciones) <> 'finalizada' THEN RAISE EXCEPTION 'Header changed'; END IF;
+END $test$;
+RESET ROLE;
 SET ROLE service_role;
 SELECT d002_transicion_conciliacion('30000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000001','cerrado_operativo','close');
+DO $test$
+DECLARE t text;
+BEGIN
+ FOREACH t IN ARRAY ARRAY['movimientos','archivos_fuente','matches_agrupados','motor_decisiones'] LOOP
+  BEGIN
+   EXECUTE format('UPDATE public.%I SET payload=''tampered after close''',t);
+   RAISE EXCEPTION 'Signed child mutation accepted: %',t;
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ END LOOP;
+ IF NOT EXISTS(SELECT 1 FROM firmas_conciliacion WHERE tipo_firma='cierre_operativo' AND hash_contenido=public.d002_evidence_hash(conciliacion_id)) THEN RAISE EXCEPTION 'Closure digest mismatch'; END IF;
+END $test$;
+RESET ROLE;
+SET ROLE authenticated;
+DO $test$ BEGIN
+ BEGIN UPDATE conciliaciones SET estado='aprobado'; RAISE EXCEPTION 'Direct approval accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN UPDATE conciliaciones SET observacion_cierre='tampered'; RAISE EXCEPTION 'Signed header mutation accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $test$;
+RESET ROLE;
+SET ROLE service_role;
 DO $$ BEGIN
  BEGIN PERFORM d002_transicion_conciliacion('30000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002','aprobado','inject_failure'); RAISE EXCEPTION 'Failure not injected'; EXCEPTION WHEN check_violation THEN NULL; END;
  IF (SELECT estado FROM conciliaciones) <> 'cerrado_operativo' OR (SELECT count(*) FROM firmas_conciliacion) <> 1 OR (SELECT count(*) FROM audit_log) <> 1 THEN RAISE EXCEPTION 'Rollback failed'; END IF;

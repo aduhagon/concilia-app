@@ -23,3 +23,9 @@ Production backup and restore: not verified.
 No production credentials in CI. No production migration, merge, or deployment.
 Synthetic fixture tests do not establish full Supabase integration compatibility.
 All tests above remain pending until executed and evidenced.
+
+## 2026-12-19 follow-up
+- Workflow 50536464865 on 5e052b5: PostgreSQL 17 and application jobs successful, including concurrent duplicate save model.
+- Read-only production catalog inspection confirmed the ten relevant table names, transition columns, state constraint and signature type constraint. No business rows or writes used.
+- Candidate guard now rejects direct protected-state inserts/updates and freezes evidence at operational closure as well as approval. Negative regression added; CI result pending.
+- Full-schema transactional save, end-to-end UI and backup restore evidence remain release blockers.

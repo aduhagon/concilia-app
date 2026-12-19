@@ -11,11 +11,18 @@ CREATE TABLE audit_log(usuario_id uuid,grupo_id uuid,accion text,entidad text,en
 INSERT INTO usuarios VALUES ('00000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001',true,'operativo'),('00000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000001',true,'supervisor');
 INSERT INTO contrapartes VALUES ('20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001');
 INSERT INTO conciliaciones(id,contraparte_id,usuario_id,estado) VALUES ('30000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000001','finalizada');
+DO $ DECLARE t text; BEGIN
+ FOREACH t IN ARRAY ARRAY['archivos_fuente','matches_agrupados','motor_decisiones','movimientos'] LOOP
+ EXECUTE format('CREATE TABLE public.%I(id uuid PRIMARY KEY, conciliacion_id uuid REFERENCES public.conciliaciones(id), payload text)',t);
+ END LOOP;
+END $;
 GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA public TO service_role;
 \ir transition-candidate.sql
+\ir real-schema-guard.sql
 DO $$ BEGIN
  IF has_function_privilege('authenticated','public.d002_transicion_conciliacion(uuid,uuid,text,text)','EXECUTE') OR has_function_privilege('anon','public.d002_transicion_conciliacion(uuid,uuid,text,text)','EXECUTE') THEN RAISE EXCEPTION 'Public execution allowed'; END IF;
 END $$;
+GRANT SELECT,UPDATE ON conciliaciones TO authenticated;
 SET ROLE service_role;
 SELECT d002_transicion_conciliacion('30000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000001','cerrado_operativo','close');
 DO $$ BEGIN
@@ -26,7 +33,14 @@ SELECT d002_transicion_conciliacion('30000000-0000-0000-0000-000000000001','0000
 DO $$ BEGIN
  IF (SELECT estado FROM conciliaciones) <> 'aprobado' OR (SELECT count(*) FROM firmas_conciliacion WHERE password_verified AND length(hash_contenido)=64) <> 2 OR (SELECT count(*) FROM conciliacion_historial) <> 2 OR (SELECT count(*) FROM audit_log) <> 2 THEN RAISE EXCEPTION 'Incomplete transition'; END IF;
 END $$;
-DO $$ BEGIN
+RESET ROLE;
+SET ROLE authenticated;
+DO $ BEGIN
+ BEGIN UPDATE conciliaciones SET estado='reabierto',reabierto_por='00000000-0000-0000-0000-000000000002',reabierto_fecha=now(),aprobado_por=NULL,aprobado_fecha=NULL,cerrado_por=NULL,cerrado_fecha=NULL; RAISE EXCEPTION 'Direct reopen accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $;
+RESET ROLE;
+SET ROLE service_role;
+DO $ BEGIN
  BEGIN PERFORM d002_transicion_conciliacion('30000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000001','reabierto','unauthorized'); RAISE EXCEPTION 'Operative reopened'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  BEGIN PERFORM d002_transicion_conciliacion('30000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002','reabierto',' '); RAISE EXCEPTION 'Blank reason accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  BEGIN PERFORM d002_transicion_conciliacion('30000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002','reabierto','inject_failure'); RAISE EXCEPTION 'Failure not injected'; EXCEPTION WHEN check_violation THEN NULL; END;

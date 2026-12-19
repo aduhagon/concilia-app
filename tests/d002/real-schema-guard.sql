@@ -2,7 +2,17 @@
 BEGIN;
 CREATE FUNCTION public.d002_guard_header() RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $$
 BEGIN
- IF OLD.estado='aprobado' THEN RAISE EXCEPTION 'Approved reconciliation immutable' USING ERRCODE='42501'; END IF;
+ IF OLD.estado='aprobado' THEN
+   IF TG_OP='UPDATE' AND current_user='service_role' THEN
+   IF NEW.estado='reabierto'
+      AND NEW.reabierto_por IS NOT NULL AND NEW.reabierto_fecha IS NOT NULL
+      AND NEW.aprobado_por IS NULL AND NEW.aprobado_fecha IS NULL
+      AND NEW.cerrado_por IS NULL AND NEW.cerrado_fecha IS NULL THEN
+     RETURN NEW;
+   END IF;
+   END IF;
+   RAISE EXCEPTION 'Approved reconciliation immutable' USING ERRCODE='42501';
+ END IF;
  IF TG_OP='DELETE' THEN RETURN OLD; END IF;
  RETURN NEW;
 END $$;

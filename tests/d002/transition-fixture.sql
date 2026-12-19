@@ -22,6 +22,24 @@ GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA public TO service_role;
 DO $$ BEGIN
  IF has_function_privilege('authenticated','public.d002_transicion_conciliacion(uuid,uuid,text,text)','EXECUTE') OR has_function_privilege('anon','public.d002_transicion_conciliacion(uuid,uuid,text,text)','EXECUTE') THEN RAISE EXCEPTION 'Public execution allowed'; END IF;
 END $$;
+-- Verify digest stability, evidence coverage and row-order independence before closure.
+DO $test$
+DECLARE p uuid := '30000000-0000-0000-0000-000000000001'; h text; h2 text; t text;
+BEGIN
+ h := public.d002_evidence_hash(p);
+ IF h IS NULL OR length(h)<>64 OR h IS DISTINCT FROM public.d002_evidence_hash(p) THEN RAISE EXCEPTION 'Unstable digest'; END IF;
+ FOREACH t IN ARRAY ARRAY['movimientos','archivos_fuente','matches_agrupados','motor_decisiones'] LOOP
+  EXECUTE format('INSERT INTO public.%I VALUES ($1,$2,$3),($4,$2,$5)',t) USING '40000000-0000-0000-0000-000000000001'::uuid,p,'a','40000000-0000-0000-0000-000000000002'::uuid,'b';
+  h2 := public.d002_evidence_hash(p);
+  IF h2 IS NOT DISTINCT FROM h THEN RAISE EXCEPTION 'Missing evidence: %',t; END IF;
+  EXECUTE format('UPDATE public.%I SET payload=$1 WHERE id=$2',t) USING 'changed','40000000-0000-0000-0000-000000000001'::uuid;
+  IF public.d002_evidence_hash(p) IS NOT DISTINCT FROM h2 THEN RAISE EXCEPTION 'Mutation not detected: %',t; END IF;
+  EXECUTE format('DELETE FROM public.%I WHERE conciliacion_id=$1',t) USING p;
+  EXECUTE format('INSERT INTO public.%I VALUES ($4,$2,$5),($1,$2,$3)',t) USING '40000000-0000-0000-0000-000000000001'::uuid,p,'a','40000000-0000-0000-0000-000000000002'::uuid,'b';
+  IF public.d002_evidence_hash(p) IS DISTINCT FROM h2 THEN RAISE EXCEPTION 'Order dependent: %',t; END IF;
+  h := h2;
+ END LOOP;
+END $test$;
 GRANT SELECT,UPDATE ON conciliaciones TO authenticated;
 SET ROLE service_role;
 SELECT d002_transicion_conciliacion('30000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000001','cerrado_operativo','close');
@@ -33,6 +51,9 @@ SELECT d002_transicion_conciliacion('30000000-0000-0000-0000-000000000001','0000
 DO $$ BEGIN
  IF (SELECT estado FROM conciliaciones) <> 'aprobado' OR (SELECT count(*) FROM firmas_conciliacion WHERE password_verified AND length(hash_contenido)=64) <> 2 OR (SELECT count(*) FROM conciliacion_historial) <> 2 OR (SELECT count(*) FROM audit_log) <> 2 THEN RAISE EXCEPTION 'Incomplete transition'; END IF;
 END $$;
+DO $test$ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM firmas_conciliacion WHERE tipo_firma='aprobacion_supervisor' AND hash_contenido=public.d002_evidence_hash(conciliacion_id)) THEN RAISE EXCEPTION 'Approval digest mismatch'; END IF;
+END $test$;
 RESET ROLE;
 SET ROLE authenticated;
 DO $$ BEGIN

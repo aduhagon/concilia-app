@@ -1,5 +1,17 @@
 -- Candidate, not deployable until full schema and UI regression.
 BEGIN;
+CREATE FUNCTION public.d002_evidence_hash(p_id uuid) RETURNS text
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' SET timezone='UTC' AS $hash$
+ SELECT encode(sha256(convert_to(jsonb_build_object(
+ 'version',1,'cabecera',to_jsonb(c),
+ 'movimientos',coalesce((SELECT jsonb_agg(to_jsonb(x) ORDER BY x.id) FROM public.movimientos x WHERE x.conciliacion_id=c.id),'[]'::jsonb),
+ 'archivos_fuente',coalesce((SELECT jsonb_agg(to_jsonb(x) ORDER BY x.id) FROM public.archivos_fuente x WHERE x.conciliacion_id=c.id),'[]'::jsonb),
+ 'matches_agrupados',coalesce((SELECT jsonb_agg(to_jsonb(x) ORDER BY x.id) FROM public.matches_agrupados x WHERE x.conciliacion_id=c.id),'[]'::jsonb),
+ 'motor_decisiones',coalesce((SELECT jsonb_agg(to_jsonb(x) ORDER BY x.id) FROM public.motor_decisiones x WHERE x.conciliacion_id=c.id),'[]'::jsonb)
+ )::text,'UTF8')),'hex') FROM public.conciliaciones c WHERE c.id=p_id
+$hash$;
+REVOKE ALL ON FUNCTION public.d002_evidence_hash(uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.d002_evidence_hash(uuid) TO service_role;
 CREATE FUNCTION public.d002_transicion_conciliacion(p_id uuid,p_actor uuid,p_accion text,p_observacion text)
 RETURNS void LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 DECLARE r public.conciliaciones%ROWTYPE; u public.usuarios%ROWTYPE; g uuid; h text; ts timestamptz := clock_timestamp();
@@ -19,8 +31,7 @@ BEGIN
  ELSE
  RAISE EXCEPTION 'Transition denied' USING ERRCODE='42501';
  END IF;
- -- Header-only digest is intentionally provisional; full evidence digest required before release.
- SELECT encode(sha256(convert_to(to_jsonb(c)::text,'UTF8')),'hex') INTO h FROM public.conciliaciones c WHERE id=p_id;
+ SELECT public.d002_evidence_hash(p_id) INTO h;
  IF p_accion <> 'reabierto' THEN
  INSERT INTO public.firmas_conciliacion(conciliacion_id,usuario_id,tipo_firma,hash_contenido,firmado_en,password_verified)
  VALUES(p_id,p_actor,CASE WHEN p_accion='aprobado' THEN 'aprobacion_supervisor' ELSE 'cierre_operativo' END,h,ts,true);

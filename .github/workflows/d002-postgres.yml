@@ -63,6 +63,10 @@ jobs:
         run: psql -X -v ON_ERROR_STOP=1 -f tests/d002/save-model.sql
       - name: Execute concurrent save model
         run: bash tests/d002/save-concurrency.sh
+      - name: Execute full-table save candidate regression
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE d002_save_candidate'
+          psql -X -v ON_ERROR_STOP=1 -d d002_save_candidate -f tests/d002/save-fixture.sql
   application:
     if: github.ref == 'refs/heads/draft/concilia-d002-seguridad'
     runs-on: ubuntu-latest

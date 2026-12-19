@@ -53,3 +53,5 @@ jobs:
         run: psql -X -v ON_ERROR_STOP=1 -f tests/d002/approval-model.sql
       - name: Execute approved record immutability regression
         run: psql -X -v ON_ERROR_STOP=1 -f tests/d002/approved-guard.sql
+      - name: Execute actual-name guard regression
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/d002/real-schema-fixture.sql

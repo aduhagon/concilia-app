@@ -1,0 +1,28 @@
+-- Run in a separate database from other fixtures.
+
+CREATE ROLE service_role NOLOGIN;
+CREATE TABLE usuarios(id uuid PRIMARY KEY,grupo_id uuid,activo boolean,rol text);
+CREATE TABLE contrapartes(id uuid PRIMARY KEY,grupo_id uuid);
+CREATE TABLE conciliaciones(id uuid PRIMARY KEY,contraparte_id uuid,usuario_id uuid,estado text,cerrado_por uuid,cerrado_fecha timestamptz,observacion_cierre text,aprobado_por text,aprobado_fecha date,observacion_aprobacion text);
+CREATE TABLE firmas_conciliacion(conciliacion_id uuid,usuario_id uuid,tipo_firma text,hash_contenido text,firmado_en timestamptz,password_verified boolean);
+CREATE TABLE conciliacion_historial(conciliacion_id uuid,usuario_id uuid,estado_anterior text,estado_nuevo text,accion text,observacion text,created_at timestamptz,CHECK(observacion IS DISTINCT FROM 'inject_failure'));
+CREATE TABLE audit_log(usuario_id uuid,grupo_id uuid,accion text,entidad text,entidad_id uuid,metadata jsonb,created_at timestamptz);
+INSERT INTO usuarios VALUES ('00000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001',true,'operativo'),('00000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000001',true,'supervisor');
+INSERT INTO contrapartes VALUES ('20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001');
+INSERT INTO conciliaciones(id,contraparte_id,usuario_id,estado) VALUES ('30000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000001','finalizada');
+GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA public TO service_role;
+\ir transition-candidate.sql
+DO $$ BEGIN
+ IF has_function_privilege('authenticated','public.d002_transicion_conciliacion(uuid,uuid,text,text)','EXECUTE') OR has_function_privilege('anon','public.d002_transicion_conciliacion(uuid,uuid,text,text)','EXECUTE') THEN RAISE EXCEPTION 'Public execution allowed'; END IF;
+END $$;
+SET ROLE service_role;
+SELECT d002_transicion_conciliacion('30000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000001','cerrado_operativo','close');
+DO $$ BEGIN
+ BEGIN PERFORM d002_transicion_conciliacion('30000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002','aprobado','inject_failure'); RAISE EXCEPTION 'Failure not injected'; EXCEPTION WHEN check_violation THEN NULL; END;
+ IF (SELECT estado FROM conciliaciones) <> 'cerrado_operativo' OR (SELECT count(*) FROM firmas_conciliacion) <> 1 OR (SELECT count(*) FROM audit_log) <> 1 THEN RAISE EXCEPTION 'Rollback failed'; END IF;
+END $$;
+SELECT d002_transicion_conciliacion('30000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002','aprobado','approve');
+DO $$ BEGIN
+ IF (SELECT estado FROM conciliaciones) <> 'aprobado' OR (SELECT count(*) FROM firmas_conciliacion WHERE password_verified AND length(hash_contenido)=64) <> 2 OR (SELECT count(*) FROM conciliacion_historial) <> 2 OR (SELECT count(*) FROM audit_log) <> 2 THEN RAISE EXCEPTION 'Incomplete transition'; END IF;
+END $$;
+RESET ROLE;

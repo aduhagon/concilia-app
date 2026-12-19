@@ -2,6 +2,11 @@ import { createServerClient } from "@supabase/ssr"
 import { NextResponse, type NextRequest } from "next/server"
 
 export async function middleware(request: NextRequest) {
+  // This endpoint validates the bearer token and password independently on the server.
+  // Do not turn API authentication failures into HTML login redirects.
+  if (request.nextUrl.pathname === "/api/conciliaciones/transicion") {
+    return NextResponse.next({ request })
+  }
   let supabaseResponse = NextResponse.next({ request })
 
   const supabase = createServerClient(

@@ -273,8 +273,10 @@ export default function DetalleConciliacionPage() {
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + session.access_token },
         body: JSON.stringify({ id: c.id, accion, password, observacion: motivo }),
         cache: "no-store",
+        redirect: "error",
       })
-      if (!response.ok) {
+      const payload = await response.json().catch(() => null)
+      if (!response.ok || payload?.ok !== true) {
         if (response.status === 401 || response.status === 403) setErrorPassword("No se pudo validar tu identidad o contraseña")
         else toast.show("No se pudo completar la transición. Actualizá la pantalla antes de reintentar.", "error")
         return

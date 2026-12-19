@@ -59,3 +59,22 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE d002_transition'
           psql -X -v ON_ERROR_STOP=1 -d d002_transition -f tests/d002/transition-fixture.sql
+  application:
+    if: github.ref == 'refs/heads/draft/concilia-d002-seguridad'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: https://example.invalid
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: synthetic-ci-only
+      SUPABASE_SERVICE_ROLE_KEY: synthetic-ci-only
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck
+        run: npx --no-install tsc --noEmit
+      - name: Existing unit regression
+        run: npm test

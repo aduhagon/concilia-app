@@ -1,0 +1,25 @@
+# D002 — Security acceptance gates
+Status: development only; not approved for release.
+Baseline: 0dc8d8d09a9820a32c47305a3bec304681fdf826
+Isolation: 3e8d3491d93b46f85750f5ce66c37a6cc0743928
+PostgreSQL smoke workflow: 4d0889dd1b5d96f0fd236f0ef99c61d609fcc5e3
+Initial run: 50492567661 (in progress at inspection).
+Vercel branch deployment count at inspection: 0.
+Production backup and restore: not verified.
+
+## Required negative and positive tests
+- S01: active operative cannot change own role or another user's role; authorized admin can manage permitted users.
+- S02: inactive users cannot read or mutate group records.
+- S03: group A cannot read or mutate group B, including via privileged RPC.
+- S04: approval requires supervisor/admin distinct from preparer and closer; authorized approval succeeds.
+- S05: approved records and child evidence cannot be edited directly; authorized reopening is audited.
+- S06: signature actor is derived from authenticated identity; client cannot assert password verification.
+- S07: audit actor and timestamp are server-derived; history cannot be altered by clients.
+- S08: failure at any step of save or approval rolls back all related changes.
+- S09: concurrent approval/reopening cannot produce inconsistent state.
+- S10: historical data preserved; backup recovery verified separately.
+
+## Release gates
+No production credentials in CI. No production migration, merge, or deployment.
+Synthetic fixture tests do not establish full Supabase integration compatibility.
+All tests above remain pending until executed and evidenced.

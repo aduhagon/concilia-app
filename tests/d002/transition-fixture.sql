@@ -26,14 +26,14 @@ SELECT d002_transicion_conciliacion('30000000-0000-0000-0000-000000000001','0000
 DO $$ BEGIN
  IF (SELECT estado FROM conciliaciones) <> 'aprobado' OR (SELECT count(*) FROM firmas_conciliacion WHERE password_verified AND length(hash_contenido)=64) <> 2 OR (SELECT count(*) FROM conciliacion_historial) <> 2 OR (SELECT count(*) FROM audit_log) <> 2 THEN RAISE EXCEPTION 'Incomplete transition'; END IF;
 END $$;
-DO $ BEGIN
+DO $$ BEGIN
  BEGIN PERFORM d002_transicion_conciliacion('30000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000001','reabierto','unauthorized'); RAISE EXCEPTION 'Operative reopened'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  BEGIN PERFORM d002_transicion_conciliacion('30000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002','reabierto',' '); RAISE EXCEPTION 'Blank reason accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  BEGIN PERFORM d002_transicion_conciliacion('30000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002','reabierto','inject_failure'); RAISE EXCEPTION 'Failure not injected'; EXCEPTION WHEN check_violation THEN NULL; END;
  IF (SELECT estado FROM conciliaciones) <> 'aprobado' OR (SELECT count(*) FROM firmas_conciliacion) <> 2 THEN RAISE EXCEPTION 'Reopen rollback failed'; END IF;
-END $;
+END $$;
 SELECT d002_transicion_conciliacion('30000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002','reabierto','documented reason');
-DO $ BEGIN
+DO $$ BEGIN
  IF NOT EXISTS(SELECT 1 FROM conciliaciones WHERE estado='reabierto' AND reabierto_por='00000000-0000-0000-0000-000000000002' AND reabierto_fecha IS NOT NULL AND aprobado_por IS NULL AND cerrado_por IS NULL) OR (SELECT count(*) FROM firmas_conciliacion) <> 2 OR (SELECT count(*) FROM conciliacion_historial) <> 3 OR (SELECT count(*) FROM audit_log) <> 3 THEN RAISE EXCEPTION 'Reopen evidence incomplete'; END IF;
-END $;
+END $$;
 RESET ROLE;

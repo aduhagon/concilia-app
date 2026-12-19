@@ -18,7 +18,7 @@ BEGIN
  IF OLD.estado IN ('cerrado_operativo','aprobado')
     OR (NEW.estado IS DISTINCT FROM OLD.estado AND NEW.estado=ANY(protected_states)) THEN
    IF current_user='service_role' THEN
-     IF OLD.estado='finalizada' AND NEW.estado='cerrado_operativo'
+     IF OLD.estado IN ('finalizada','reabierto') AND NEW.estado='cerrado_operativo'
         AND NEW.cerrado_por IS NOT NULL AND NEW.cerrado_fecha IS NOT NULL THEN
        RETURN NEW;
      ELSIF OLD.estado='cerrado_operativo' AND NEW.estado='aprobado'

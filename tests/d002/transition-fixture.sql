@@ -108,3 +108,20 @@ DO $$ BEGIN
  IF NOT EXISTS(SELECT 1 FROM conciliaciones WHERE estado='reabierto' AND reabierto_por='00000000-0000-0000-0000-000000000002' AND reabierto_fecha IS NOT NULL AND aprobado_por IS NULL AND cerrado_por IS NULL) OR (SELECT count(*) FROM firmas_conciliacion) <> 2 OR (SELECT count(*) FROM conciliacion_historial) <> 3 OR (SELECT count(*) FROM audit_log) <> 3 THEN RAISE EXCEPTION 'Reopen evidence incomplete'; END IF;
 END $$;
 RESET ROLE;
+-- Full second cycle: reopened evidence can be corrected, then re-signed.
+SET ROLE service_role;
+UPDATE movimientos SET payload='corrected after reopen';
+SELECT d002_transicion_conciliacion('30000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000001','cerrado_operativo','second close');
+SELECT d002_transicion_conciliacion('30000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002','aprobado','second approval');
+DO $cycle$
+BEGIN
+ IF (SELECT estado FROM conciliaciones)<>'aprobado'
+ OR (SELECT count(*) FROM firmas_conciliacion)<>4
+ OR (SELECT count(*) FROM conciliacion_historial)<>5
+ OR (SELECT count(*) FROM audit_log)<>5
+ OR (SELECT count(DISTINCT hash_contenido) FROM firmas_conciliacion WHERE tipo_firma='aprobacion_supervisor')<>2
+ THEN RAISE EXCEPTION 'Second approval cycle failed'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM firmas_conciliacion WHERE tipo_firma='aprobacion_supervisor' AND hash_contenido=public.d002_evidence_hash(conciliacion_id))
+ THEN RAISE EXCEPTION 'Second approval digest mismatch'; END IF;
+END $cycle$;
+RESET ROLE;

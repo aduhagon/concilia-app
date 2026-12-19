@@ -22,7 +22,7 @@ BEGIN
  IF NOT FOUND THEN RAISE EXCEPTION 'Unknown reconciliation' USING ERRCODE='42501'; END IF;
  SELECT grupo_id INTO g FROM public.contrapartes WHERE id=r.contraparte_id FOR SHARE;
  IF g IS NULL OR g IS DISTINCT FROM u.grupo_id THEN RAISE EXCEPTION 'Scope denied' USING ERRCODE='42501'; END IF;
- IF p_accion='cerrado_operativo' AND r.estado='finalizada' AND u.rol IN ('operativo','supervisor','admin') THEN
+ IF p_accion='cerrado_operativo' AND r.estado IN ('finalizada','reabierto') AND u.rol IN ('operativo','supervisor','admin') THEN
  UPDATE public.conciliaciones SET estado=p_accion,cerrado_por=p_actor,cerrado_fecha=ts,observacion_cierre=p_observacion WHERE id=p_id;
  ELSIF p_accion='aprobado' AND r.estado='cerrado_operativo' AND u.rol IN ('supervisor','admin') AND r.usuario_id IS NOT NULL AND r.cerrado_por IS NOT NULL AND p_actor<>r.usuario_id AND p_actor<>r.cerrado_por THEN
  UPDATE public.conciliaciones SET estado=p_accion,aprobado_por=p_actor::text,aprobado_fecha=ts::date,observacion_aprobacion=p_observacion WHERE id=p_id;

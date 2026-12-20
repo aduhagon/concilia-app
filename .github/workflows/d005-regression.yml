@@ -113,6 +113,8 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE d005_admin_test'
           bash tests/d005/admin-concurrency.sh
+      - name: Verify reversible organization suspension
+        run: psql -X -v ON_ERROR_STOP=1 -d d005_admin_test -f tests/d005/group-fixture.sql
   application:
     if: github.ref == 'refs/heads/draft/concilia-d005-mvp'
     runs-on: ubuntu-latest

@@ -213,6 +213,11 @@ BEGIN
  {"id":"82000000-0000-0000-0000-000000000002","archivo_fuente_id":"81000000-0000-0000-0000-000000000001","origen":"compania","importe_ars":40,"importe_usd":4,"moneda":"ARS","estado_conciliacion":"conciliado"},
  {"id":"82000000-0000-0000-0000-000000000003","archivo_fuente_id":"81000000-0000-0000-0000-000000000002","origen":"contraparte","importe_ars":100,"importe_usd":10,"moneda":"ARS","estado_conciliacion":"conciliado"}]';
  g:='[{"tipo":"N_a_1","movs_lado_n":["82000000-0000-0000-0000-000000000001","82000000-0000-0000-0000-000000000002"],"mov_lado_1":"82000000-0000-0000-0000-000000000003","total_lado_n_ars":100,"total_lado_n_usd":10,"importe_lado_1_ars":100,"importe_lado_1_usd":10,"diferencia_ars":0,"diferencia_usd":0}]';
+ BEGIN
+ PERFORM public.d002_guardar_conciliacion(rid,actor,h,a,m,'[]','[]');
+ RAISE EXCEPTION 'Matched rows without evidence accepted';
+ EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+ IF EXISTS(SELECT 1 FROM public.conciliaciones WHERE id=rid) OR EXISTS(SELECT 1 FROM public.movimientos WHERE conciliacion_id=rid) OR EXISTS(SELECT 1 FROM public.archivos_fuente WHERE conciliacion_id=rid) THEN RAISE EXCEPTION 'Invalid save left partial evidence'; END IF;
  IF public.d002_guardar_conciliacion(rid,actor,h,a,m,g,'[]') IS DISTINCT FROM rid THEN RAISE EXCEPTION 'Save id mismatch'; END IF;
  SELECT resumen INTO r FROM public.conciliaciones WHERE id=rid;
  IF r IS NULL OR r ? 'forged' OR NOT r @> '{"total_compania":2,"total_contraparte":1,"conciliados":1,"coincidencias_individuales":0,"grupos_conciliados":1,"movimientos_conciliados":3,"pendientes_compania":0,"pendientes_contraparte":0,"saldo_compania_ars":100,"saldo_contraparte_ars":100,"diferencia_final_ars":0}'::jsonb THEN RAISE EXCEPTION 'Client summary persisted or mismatch: %',r; END IF;

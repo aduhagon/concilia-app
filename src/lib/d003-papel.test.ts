@@ -24,3 +24,21 @@ describe("D003 paper evidence and signed differences",()=>{
   expect(r.diferencia_explicada_ars).toBe(0)
  })
 })
+
+describe("D003 balance integrity and manual adjustments",()=>{
+ const ajuste={id:"a1",fecha:"2026-12-10",concepto:"Retención documentada",importe_ars:30,importe_usd:0}
+ it("excludes blank concepts and duplicate identifiers from explained amounts",()=>{
+  const r=armarPapelConciliacion(result(),saldo(100),[ajuste,{...ajuste},{...ajuste,id:"b",concepto:" "}],{})
+  expect(r.diferencia_explicada_ars).toBe(0)
+  expect(r.control_integridad?.ajustes_invalidos).toEqual(["a1","a1","b"])
+ })
+ it("includes an independently described adjustment once",()=>{
+  expect(armarPapelConciliacion(result(),saldo(30),[ajuste],{}).diferencia_explicada_ars).toBe(30)
+ })
+ it("checks roll-forward separately for both ledgers and currencies",()=>{
+  const s={...saldo(150,15),inicial_compania_ars:100,inicial_compania_usd:10,inicial_contraparte_ars:80,inicial_contraparte_usd:8,final_contraparte_ars:120,final_contraparte_usd:12}
+  const r=armarPapelConciliacion(result(row("a","compania",50,5),row("b","contraparte",40,4)),s,[],{a:"arrastre"})
+  expect(r.control_integridad).toMatchObject({ok:true,arrastres:["a"],saldos:{compania_ars:0,compania_usd:0,contraparte_ars:0,contraparte_usd:0}})
+  expect(armarPapelConciliacion(result(row("a","compania",49,5)),s,[],{}).control_integridad?.ok).toBe(false)
+ })
+})

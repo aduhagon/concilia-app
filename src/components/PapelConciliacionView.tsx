@@ -27,7 +27,7 @@ export default function PapelConciliacionView({
   const s = papel.saldos
   const c = papel.composicion
 
-  const okControl = Math.abs(papel.diferencia_sin_explicar_ars) < 0.01 && Math.abs(papel.diferencia_sin_explicar_usd) < 0.01 && c.sin_clasificar.movimientos.length === 0
+  const okControl = Math.abs(papel.diferencia_sin_explicar_ars) < 0.01 && Math.abs(papel.diferencia_sin_explicar_usd) < 0.01 && c.sin_clasificar.movimientos.length === 0 && (papel.control_integridad?.ok ?? false)
 
   return (
     <div className="card max-w-5xl mx-auto bg-white">
@@ -166,6 +166,15 @@ export default function PapelConciliacionView({
         </tbody>
       </table>
 
+      {papel.control_integridad && (
+        <div className="mt-4 border border-ink-200 rounded-md p-3 text-xs space-y-2">
+          <div className="font-semibold">Control de integridad de saldos de origen</div>
+          <p>Saldo final menos saldo inicial y movimientos del período. No equivale a una aprobación contable.</p>
+          {Object.entries(papel.control_integridad.saldos).map(([k,v])=><div key={k} className="flex justify-between"><span>{k.replaceAll("_"," ")}</span><span>{v.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})}</span></div>)}
+          <div>Arrastres identificados: {papel.control_integridad.arrastres.length}</div>
+          {papel.control_integridad.ajustes_invalidos.length>0 && <p className="text-amber-700">Ajustes excluidos por falta de concepto, datos inválidos o ID duplicado: {papel.control_integridad.ajustes_invalidos.length}</p>}
+        </div>
+      )}
       {/* Pie de firmas */}
       <div className="mt-8 pt-5 border-t border-ink-200 grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
         <div>

@@ -205,4 +205,5 @@ export type PapelConciliacion = {
   diferencia_sin_explicar_ars: number
   diferencia_sin_explicar_usd: number
   composicion: ComposicionDiferencia
+  control_integridad?: { saldos: { compania_ars: number; compania_usd: number; contraparte_ars: number; contraparte_usd: number }; ajustes_invalidos: string[]; arrastres: string[]; ok: boolean }
 }

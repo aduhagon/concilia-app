@@ -489,3 +489,11 @@ describe("D003 — grupos sin reutilización y con certeza monetaria",()=>{
     expect(conciliar(rows,plantilla()).sugerencias_agrupadas).toHaveLength(0)
   })
 })
+
+describe("D004 decision evidence",()=>{
+ it("records actual rule, tolerance and reciprocal uniqueness",()=>{
+  const r=conciliar([movClave({id_unico:"a",origen:"compania",tipo_original:"FAC",importe_ars:100,comprobante:"A"}),movClave({id_unico:"b",origen:"contraparte",tipo_original:"FC",importe_ars:100,comprobante:"A"}),movClave({id_unico:"c",origen:"contraparte",tipo_original:"FC",importe_ars:200,comprobante:"A"})],plantilla())
+  expect(r.decisiones[0].evidencia).toMatchObject({regla_id:"factura",tolerancia_ars:1,tolerancia_usd:0.01,unicidad_reciproca:true,ventana_dias:null})
+  expect(r.decisiones[0].candidatos_descartados).toEqual([{id:"c",motivo:"importe_fuera_de_tolerancia"}])
+ })
+})

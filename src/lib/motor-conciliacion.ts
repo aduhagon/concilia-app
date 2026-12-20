@@ -21,6 +21,7 @@ export type DecisionMotor = {
   clave_compania?: string
   clave_contraparte?: string
   candidatos_evaluados: number
+  evidencia?: { regla_id: string | null; tolerancia_ars: number; tolerancia_usd: number; ventana_dias: number | null; distancia_dias: number | null; unicidad_reciproca: boolean }
   candidatos_descartados?: { id: string; motivo: string }[]
 }
 
@@ -166,12 +167,12 @@ function compatibles(a: MovimientoResultado,b: MovimientoResultado): boolean {
 function importesExactos(a: MovimientoResultado,b: MovimientoResultado,tol:number): boolean {
   return compatibles(a,b) && Math.abs(a.importe_ars-b.importe_ars)<=tol && Math.abs(a.importe_usd-b.importe_usd)<=0.01
 }
-function registrarPar(cmp:MovimientoResultado,cont:MovimientoResultado,estado:EstadoConciliacion,nivel:number,criterio:string,score:number,decisiones:DecisionMotor[],evaluados:number) {
+function registrarPar(cmp:MovimientoResultado,cont:MovimientoResultado,estado:EstadoConciliacion,nivel:number,criterio:string,score:number,decisiones:DecisionMotor[],evaluados:number,tolerancia:number,ventana:number|null=null,distancia:number|null=null,descartados?:DecisionMotor['candidatos_descartados']) {
   cmp.match_id=cont.id_unico;cont.match_id=cmp.id_unico
   cmp.estado=estado;cont.estado=estado
   cmp.diferencia_ars=cont.diferencia_ars=cmp.importe_ars-cont.importe_ars
   cmp.diferencia_usd=cont.diferencia_usd=cmp.importe_usd-cont.importe_usd
-  decisiones.push({mov_compania_id_unico:cmp.id_unico,mov_contraparte_id_unico:cont.id_unico,nivel_match:nivel,criterio,score_confianza:score,clave_compania:cmp.clave_calculada??undefined,clave_contraparte:cont.clave_calculada??undefined,candidatos_evaluados:evaluados})
+  decisiones.push({mov_compania_id_unico:cmp.id_unico,mov_contraparte_id_unico:cont.id_unico,nivel_match:nivel,criterio,score_confianza:score,clave_compania:cmp.clave_calculada??undefined,clave_contraparte:cont.clave_calculada??undefined,candidatos_evaluados:evaluados,candidatos_descartados:descartados,evidencia:{regla_id:cmp.regla_id,tolerancia_ars:tolerancia,tolerancia_usd:0.01,ventana_dias:ventana,distancia_dias:distancia,unicidad_reciproca:true}})
 }
 function matchPorClave(compania:MovimientoResultado[],contraparte:MovimientoResultado[],tolerancia:number,monedaSeparada:boolean,decisiones:DecisionMotor[]) {
   const index=(rows:MovimientoResultado[])=>{
@@ -194,7 +195,7 @@ function matchPorClave(compania:MovimientoResultado[],contraparte:MovimientoResu
       const reverseChoices=reverseExact.length?reverseExact:ls.length===1&&rs.length===1?reverse:[]
       if(reverseChoices.length!==1||reverseChoices[0]!==a||a.match_id||b.match_id)continue
       const {estado}=compararImportes(a,b,tolerancia,monedaSeparada)
-      registrarPar(a,b,estado,estado==="conciliado"?1:2,"clave",estado==="conciliado"?100:estado==="conciliado_dif_ars"?85:60,decisiones,possible.length)
+      registrarPar(a,b,estado,estado==="conciliado"?1:2,"clave",estado==="conciliado"?100:estado==="conciliado_dif_ars"?85:60,decisiones,possible.length,tolerancia,null,null,rs.filter(x=>x!==b).slice(0,10).map(x=>({id:x.id_unico,motivo:!compatibles(a,x)?"moneda_signo_o_importe_incompatible":"importe_fuera_de_tolerancia"})))
     }
   }
 }
@@ -238,7 +239,7 @@ function matchPorImporteFecha(compania:MovimientoResultado[],contraparte:Movimie
     let back=reverse.get(b)
     if(!back){back=nearest(b,left);reverse.set(b,back)}
     if(back.one!==a)continue
-    registrarPar(a,b,"conciliado",3,"importe_fecha",Math.max(50,90-dist*5),decisiones,count)
+    registrarPar(a,b,"conciliado",3,"importe_fecha",Math.max(50,90-dist*5),decisiones,count,tolerancia,ventanaDias,dist)
   }
 }
 

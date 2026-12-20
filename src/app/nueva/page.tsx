@@ -18,6 +18,7 @@ import ProgresoEjecucion, { type EtapaProceso } from "@/components/ProgresoEjecu
 import TablaConFiltros from "@/components/TablaConFiltros"
 import { resumirExcepciones } from "@/lib/d004-excepciones"
 import { validarArchivosImportacion } from "@/lib/d004-importacion"
+import DecisionesMotorView from "@/components/DecisionesMotorView"
 import EditorSaldos from "@/components/EditorSaldos"
 import EditorAjustes from "@/components/EditorAjustes"
 import ClasificadorPendientes from "@/components/ClasificadorPendientes"
@@ -69,7 +70,7 @@ export default function NuevaConciliacionPage() {
   const toast = useToast()
   const router = useRouter()
 
-  const [tab, setTab] = useState<"papel" | "sugerencias" | "clasificacion" | "ajustes" | "movimientos">("papel")
+  const [tab, setTab] = useState<"papel" | "sugerencias" | "clasificacion" | "ajustes" | "movimientos" | "decisiones">("papel")
   const [sugerenciasRechazadas, setSugerenciasRechazadas] = useState<Set<string>>(new Set())
   const [sugerenciasAceptadas, setSugerenciasAceptadas] = useState<Set<string>>(new Set())
   const [tabMovs, setTabMovs] = useState<"conciliados" | "dif_cambio" | "dif_real" | "pend_cmp" | "pend_cont" | "ajustes_propios" | "no_clas">("pend_cmp")
@@ -728,6 +729,7 @@ export default function NuevaConciliacionPage() {
             <Tab active={tab === "movimientos"} onClick={() => setTab("movimientos")}>
               Movimientos detalle
             </Tab>
+            <Tab active={tab === "decisiones"} onClick={() => setTab("decisiones")}>Decisiones ({resultado.decisiones.length})</Tab>
           </div>
 
           {tab === "papel" && (
@@ -791,6 +793,8 @@ export default function NuevaConciliacionPage() {
           {tab === "ajustes" && (
             <EditorAjustes ajustes={ajustes} onChange={setAjustes} />
           )}
+
+          {tab === "decisiones" && <DecisionesMotorView resultado={resultado} />}
 
           {tab === "movimientos" && (
             <div className="space-y-3">

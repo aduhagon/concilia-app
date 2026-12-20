@@ -31,6 +31,8 @@ CREATE FUNCTION public.get_mi_grupo_id() RETURNS uuid LANGUAGE sql STABLE SECURI
 CREATE FUNCTION public.get_mi_rol() RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$ SELECT rol FROM public.usuarios WHERE id=auth.uid() $$;
 ALTER TABLE public.usuarios ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.audit_log ENABLE ROW LEVEL SECURITY;
+-- Mirror Supabase service_role BYPASSRLS in the disposable fixture only.
+ALTER ROLE service_role BYPASSRLS;
 CREATE POLICY usuarios_select ON public.usuarios FOR SELECT TO authenticated USING(grupo_id=get_mi_grupo_id());
 CREATE POLICY usuarios_insert ON public.usuarios FOR INSERT TO authenticated WITH CHECK(grupo_id=get_mi_grupo_id());
 CREATE POLICY usuarios_update ON public.usuarios FOR UPDATE TO authenticated USING(grupo_id=get_mi_grupo_id());

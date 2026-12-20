@@ -16,7 +16,7 @@ CREATE FUNCTION public.d002_transicion_conciliacion(p_id uuid,p_actor uuid,p_acc
 RETURNS void LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 DECLARE r public.conciliaciones%ROWTYPE; u public.usuarios%ROWTYPE; g uuid; h text; ts timestamptz := clock_timestamp();
 BEGIN
- SELECT * INTO u FROM public.usuarios WHERE id=p_actor AND activo IS TRUE FOR SHARE;
+ SELECT * INTO u FROM public.usuarios WHERE id=p_actor AND activo IS TRUE AND primer_login IS FALSE FOR SHARE;
  IF NOT FOUND THEN RAISE EXCEPTION 'Inactive actor' USING ERRCODE='42501'; END IF;
  SELECT * INTO r FROM public.conciliaciones WHERE id=p_id FOR UPDATE;
  IF NOT FOUND THEN RAISE EXCEPTION 'Unknown reconciliation' USING ERRCODE='42501'; END IF;

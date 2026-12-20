@@ -262,11 +262,16 @@ export default function NuevaConciliacionPage() {
           importe_lado_1_usd:s.importe_lado_1_usd,diferencia_ars:s.diferencia_ars,
           diferencia_usd:s.diferencia_usd,score_confianza:s.score_confianza }
       })
-      const decisiones = (resultado.decisiones ?? []).map(d => ({
+      const decisiones = (resultado.decisiones ?? []).map(d => {
+        const mov_compania_id = ids.get(d.mov_compania_id_unico)
+        const mov_contraparte_id = ids.get(d.mov_contraparte_id_unico)
+        if (!mov_compania_id || !mov_contraparte_id) throw new Error("Una decisión del motor no corresponde a los movimientos que se guardarán")
+        return {mov_compania_id,mov_contraparte_id,
         nivel_match:d.nivel_match,criterio:d.criterio,score_confianza:d.score_confianza,
         clave_compania:d.clave_compania ?? null,clave_contraparte:d.clave_contraparte ?? null,
         candidatos_evaluados:d.candidatos_evaluados,candidatos_descartados:d.candidatos_descartados ?? null,
-      }))
+        }
+      })
       const response = await fetch("/api/conciliaciones/guardar", {
         method:"POST", redirect:"error", headers:{"Content-Type":"application/json",Authorization:`Bearer ${session.access_token}`},
         body:JSON.stringify({ id, header:{

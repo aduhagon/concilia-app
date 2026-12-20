@@ -69,6 +69,10 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -d d002_save_candidate -f tests/d002/save-fixture.sql
       - name: Execute concurrent full-table save and transition candidates
         run: bash tests/d002/candidate-concurrency.sh
+      - name: Execute joint schema-shape integration
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE d002_schema_integration'
+          psql -X -v ON_ERROR_STOP=1 -d d002_schema_integration -f tests/d002/schema-integration.sql
   application:
     if: github.ref == 'refs/heads/draft/concilia-d002-seguridad'
     runs-on: ubuntu-latest

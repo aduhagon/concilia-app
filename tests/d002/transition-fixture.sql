@@ -9,6 +9,7 @@ CREATE TABLE firmas_conciliacion(conciliacion_id uuid,usuario_id uuid,tipo_firma
 CREATE TABLE conciliacion_historial(conciliacion_id uuid,usuario_id uuid,estado_anterior text,estado_nuevo text,accion text,observacion text,created_at timestamptz,CHECK(observacion IS DISTINCT FROM 'inject_failure'));
 CREATE TABLE audit_log(usuario_id uuid,grupo_id uuid,accion text,entidad text,entidad_id uuid,metadata jsonb,created_at timestamptz);
 INSERT INTO usuarios VALUES ('00000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001',true,'operativo'),('00000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000001',true,'supervisor');
+ALTER TABLE usuarios ADD COLUMN primer_login boolean NOT NULL DEFAULT false;
 INSERT INTO contrapartes VALUES ('20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001');
 INSERT INTO conciliaciones(id,contraparte_id,usuario_id,estado) VALUES ('30000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000001','finalizada');
 DO $$ DECLARE t text; BEGIN

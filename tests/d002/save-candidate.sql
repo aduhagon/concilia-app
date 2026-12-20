@@ -14,7 +14,9 @@ BEGIN
  SELECT * INTO u FROM public.usuarios WHERE id=p_actor AND activo AND NOT primer_login FOR SHARE;
  IF NOT FOUND OR u.rol NOT IN ('operativo','supervisor','admin') THEN RAISE EXCEPTION 'Actor denied' USING ERRCODE='42501'; END IF;
  h := jsonb_populate_record(NULL::public.conciliaciones,p_header);
- SELECT id INTO cp FROM public.contrapartes WHERE id=h.contraparte_id AND grupo_id=u.grupo_id AND activo FOR SHARE;
+ -- The existing AFTER INSERT trigger updates this counterparty. Acquire the exclusive non-key lock
+ -- up front to prevent shared-to-update lock upgrades from deadlocking concurrent saves.
+ SELECT id INTO cp FROM public.contrapartes WHERE id=h.contraparte_id AND grupo_id=u.grupo_id AND activo FOR NO KEY UPDATE;
  IF NOT FOUND THEN RAISE EXCEPTION 'Counterparty denied' USING ERRCODE='42501'; END IF;
  PERFORM 1 FROM public.cuentas_proveedor c JOIN public.sociedades s ON s.id=c.sociedad_id
  WHERE c.id=h.cuenta_proveedor_id AND c.contraparte_id=cp AND c.activo AND s.grupo_id=u.grupo_id FOR SHARE OF c,s;

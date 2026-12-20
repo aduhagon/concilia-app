@@ -172,6 +172,16 @@ jobs:
         run: npm run build
       - name: Typecheck
         run: npx --no-install tsc --noEmit
+      - name: Audit locked production dependencies
+        run: npm audit --omit=dev --audit-level=high
+      - name: Inventory static analysis findings
+        run: |
+          set +e
+          npm run lint
+          rc=$?
+          set -e
+          if [ "$rc" -eq 2 ]; then echo 'Lint configuration failure'; exit 2; fi
+          if [ "$rc" -ne 0 ]; then echo "::warning::Existing lint findings require review before release"; fi
       - name: Existing unit regression
         run: npm test
       - name: Exercise Chromium and real SQL candidates through isolated HTTP fixture

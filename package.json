@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build --webpack",
     "start": "next start",
-    "lint": "next lint",
+    "lint": "eslint src",
+    "lint:critical": "eslint src --rule 'no-debugger:error' --rule 'no-unreachable:error' --rule 'no-constant-condition:error'",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage"

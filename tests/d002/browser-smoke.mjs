@@ -121,10 +121,12 @@ const server=createServer(async(req,res)=>{
     }
     if(url.pathname.startsWith("/rest/v1/")&&(req.method==="GET"||req.method==="HEAD")){
       if(!id)return response(res,401,{code:"42501",message:"session required"})
-      const data=tableRows(url.pathname.split("/").at(-1),url,id)
+      const all=tableRows(url.pathname.split("/").at(-1),url,id)
+      const offset=Number(url.searchParams.get("offset")??0),limit=Number(url.searchParams.get("limit")??all.length)
+      const data=all.slice(offset,offset+limit)
       const single=req.headers.accept?.includes("application/vnd.pgrst.object+json")
       if(single&&data.length!==1)return response(res,406,{code:"PGRST116",message:"Expected one row",details:"Results contain "+data.length+" rows"})
-      return response(res,200,single?data[0]:data,{"Content-Range":data.length?"0-"+(data.length-1)+"/"+data.length:"*/0"})
+      return response(res,200,single?data[0]:data,{"Content-Range":data.length?offset+"-"+(offset+data.length-1)+"/"+all.length:"*/"+all.length})
     }
     response(res,404,{message:"Unsupported fixture route"})
   }catch(e){console.error("Fixture transport error",String(e));response(res,500,{message:"fixture error"})}
@@ -217,6 +219,26 @@ try {
   for(let i=0;i<2;i++)await cdp("DOM.setFileInputFiles",{nodeId:inputs[i],files:[paths[i]]})
   await click("Ejecutar conciliación")
   await waitText("Papel de conciliación")
+  stage="responsive reconciliation review"
+  await waitText("Qué requiere tu atención")
+  const measure=async(name)=>{
+    for(const width of [390,768,1366,1920]){
+      await cdp("Emulation.setDeviceMetricsOverride",{width,height:900,deviceScaleFactor:1,mobile:false})
+      await sleep(150)
+      const dims=await js("({viewport:innerWidth,document:document.documentElement.scrollWidth,body:document.body.scrollWidth})")
+      console.log("D004 UX "+name+" width="+width+" viewport="+dims.viewport+" document="+dims.document+" body="+dims.body)
+      assert.equal(dims.viewport,width)
+      // Record overflow for remediation; do not declare visual acceptance from width alone.
+    }
+    await cdp("Emulation.clearDeviceMetricsOverride")
+  }
+  await measure("new-review")
+  await click("Decisiones (2)")
+  await waitText("Decisiones individuales del motor")
+  await setInput('input[aria-label="Buscar decisiones"]',"A-001")
+  await waitText("1 decisiones encontradas")
+  await measure("decision-review")
+  await click("Presentación")
   stage="save actual candidate"
   await click("Guardar")
   await waitText("Conciliación guardada correctamente")
@@ -235,6 +257,8 @@ try {
   stage="closure and incorrect password"
   await click("Ver detalle →")
   await waitText("Estado y firmas")
+  await waitText("Próxima acción")
+  await measure("saved-review")
   await click("Cerrar conciliación")
   await setInput('input[type="password"]',"incorrect-fixture-password")
   await click("Firmar y cerrar")

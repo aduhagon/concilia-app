@@ -32,3 +32,5 @@ Period concurrency run 50691042699 passed. Consolidated D002 plus eight D005 SQL
 Consolidated regression 50692723211 passed. D005 motor fail-closed when either grouped search direction incomplete; new execution inputs bound to file objects, template, party, account, period and group; stale results hidden and save rechecked; async template loads cancelled. New regression pending. Existing manual balances/adjustments retained for user review; prior-period autofill races and save in-flight edits still require review.
 
 Manual funcional and acceptance protocol prepared; cases are not marked passed solely from synthetic CI. Representative anonymized ledgers and independent expected outputs, full production schema/RLS and real backup recovery remain release gates.
+
+Motor and documentation regressions 50693129431 and 50693238374 passed; application log 152/152 Vitest and browser flow passed. Removed silent prior-balance autofill, scope-bound previous-balance lookup with cancellation, explicit copy only for complete finite balances; current closing FX never inherited. CI pending; direct manual input validation and representative acceptance still open.

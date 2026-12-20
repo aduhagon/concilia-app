@@ -23,3 +23,5 @@ Usar Conciliaciones, Supervisor y Auditoría para revisar estado y evidencia. Ex
 Si falla una activación, no restablecer una cuenta existente mediante una invitación nueva. Escalar al administrador para revisión. Empresas suspendidas no deben operar; las reactivaciones conservan inhabilitaciones individuales, sujetas a aceptación integral.
 ## Exclusiones y límites
 Comparador independiente, cobertura automática de cuentas esperadas, recuperación de períodos cerrados, validación completa de RLS real, recuperación productiva y aceptación con datos representativos no se consideran cerrados por este manual.
+
+Los saldos previos se muestran como referencia y requieren copia explícita; nunca se autocompletan ni se reutiliza automáticamente el tipo de cambio anterior. Si falta un saldo, ingresarlo con soporte.

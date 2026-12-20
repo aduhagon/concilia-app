@@ -1,0 +1,82 @@
+\set ON_ERROR_STOP on
+-- Fresh synthetic database, existing schema fixture with broad client grants.
+-- Disposable browser fixture only. The identical core schema and D002 candidates are used.
+\set ON_ERROR_STOP on
+DO $guard$ BEGIN IF current_database() <> 'd002_schema_integration' THEN RAISE EXCEPTION 'Not disposable browser fixture database'; END IF; END $guard$;
+-- One isolated database for the actual candidate save, transitions and safeguards.
+\set ON_ERROR_STOP on
+
+
+
+\ir ../d002/schema-shape.sql
+INSERT INTO grupos_trabajo VALUES ('20000000-0000-0000-0000-000000000001'),('20000000-0000-0000-0000-000000000002');
+INSERT INTO auth.users SELECT ('10000000-0000-0000-0000-00000000000'||n)::uuid FROM generate_series(1,5) n;
+INSERT INTO usuarios(id,grupo_id,nombre,email,rol,primer_login,activo)
+SELECT id, CASE WHEN n=3 THEN '20000000-0000-0000-0000-000000000002'::uuid ELSE '20000000-0000-0000-0000-000000000001'::uuid END,
+ 'Synthetic actor '||n,'fixture-'||n||'@example.invalid',CASE WHEN n=1 THEN 'operativo' ELSE 'supervisor' END,n=4,n<>5
+FROM (SELECT id,row_number() OVER(ORDER BY id) n FROM auth.users) x;
+INSERT INTO contrapartes(id,grupo_id,nombre,categoria) VALUES ('30000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','Synthetic supplier','A');
+INSERT INTO sociedades(id,grupo_id,nombre) VALUES ('40000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','Synthetic company');
+INSERT INTO cuentas_proveedor(id,contraparte_id,sociedad_id,cuenta_interna) VALUES ('50000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000001','40000000-0000-0000-0000-000000000001','TEST');
+INSERT INTO periodos(id,grupo_id,label,anio,mes,fecha_inicio,fecha_fin,estado) VALUES ('60000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','Diciembre 2026',2026,12,'2026-12-01','2026-12-31','abierto');
+GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO service_role;
+-- Deliberately broad direct client grants in this fixture: guard tests cannot pass merely due to absent privileges.
+GRANT SELECT,INSERT,UPDATE,DELETE ON conciliaciones,movimientos,archivos_fuente,matches_agrupados,motor_decisiones,firmas_conciliacion,conciliacion_historial TO authenticated;
+
+CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
+GRANT USAGE ON SCHEMA auth TO authenticated;
+CREATE TABLE public.reclamos(id uuid PRIMARY KEY,grupo_id uuid,estado text,fecha_limite date,escalado boolean,escalado_fecha timestamptz,escalado_por uuid,prioridad text,updated_at timestamptz);
+INSERT INTO reclamos(id,grupo_id,estado,fecha_limite,escalado,prioridad) VALUES
+('a0000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','abierto',current_date-1,false,'baja'),
+('a0000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000002','abierto',current_date-1,false,'baja');
+
+CREATE FUNCTION public.get_mi_grupo_id() RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$ SELECT grupo_id FROM public.usuarios WHERE id=auth.uid() $$;
+CREATE FUNCTION public.get_mi_rol() RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$ SELECT rol FROM public.usuarios WHERE id=auth.uid() $$;
+ALTER TABLE public.usuarios ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.audit_log ENABLE ROW LEVEL SECURITY;
+CREATE POLICY usuarios_select ON public.usuarios FOR SELECT TO authenticated USING(grupo_id=get_mi_grupo_id());
+CREATE POLICY usuarios_insert ON public.usuarios FOR INSERT TO authenticated WITH CHECK(grupo_id=get_mi_grupo_id());
+CREATE POLICY usuarios_update ON public.usuarios FOR UPDATE TO authenticated USING(grupo_id=get_mi_grupo_id());
+CREATE POLICY audit_log_insert ON public.audit_log FOR INSERT TO authenticated WITH CHECK(grupo_id=get_mi_grupo_id());
+INSERT INTO public.conciliaciones(id,usuario_id,contraparte_id,cuenta_proveedor_id,periodo_id,estado,resumen)
+VALUES('70000000-0000-0000-0000-000000000099','10000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000001','50000000-0000-0000-0000-000000000001','60000000-0000-0000-0000-000000000001','finalizada','{}');
+CREATE TEMP TABLE baseline_evidence AS SELECT id,to_jsonb(c) AS payload FROM public.conciliaciones c;
+
+ALTER ROLE service_role BYPASSRLS;
+
+ALTER TABLE public.grupos_trabajo ADD COLUMN activo boolean NOT NULL DEFAULT true;
+CREATE TABLE public.super_admins(user_id uuid PRIMARY KEY);
+CREATE FUNCTION public.es_super_admin() RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path='' AS $fn$ SELECT EXISTS(SELECT 1 FROM public.super_admins WHERE user_id=auth.uid()) $fn$;
+-- Disposable browser DB only; notification shape verified from catalog, not a complete production clone.
+CREATE TABLE public.notificaciones(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),usuario_id uuid NOT NULL REFERENCES public.usuarios(id) ON DELETE CASCADE,tipo text NOT NULL,titulo text NOT NULL,mensaje text NOT NULL,leida boolean NOT NULL DEFAULT false,conciliacion_id uuid REFERENCES public.conciliaciones(id) ON DELETE CASCADE,origen_id uuid REFERENCES public.usuarios(id) ON DELETE SET NULL,created_at timestamptz NOT NULL DEFAULT now());
+CREATE FUNCTION public.crear_notificaciones_cierre(uuid,uuid,text,text,text) RETURNS void LANGUAGE plpgsql AS $$ BEGIN NULL; END $$;
+CREATE FUNCTION public.crear_notificacion_aprobacion(uuid,uuid,text,text,text,uuid) RETURNS void LANGUAGE plpgsql AS $$ BEGIN NULL; END $$;
+CREATE FUNCTION public.crear_notificacion_reapertura(uuid,uuid,text,text,text,uuid,text) RETURNS void LANGUAGE plpgsql AS $$ BEGIN NULL; END $$;
+GRANT SELECT,INSERT,UPDATE,DELETE ON public.notificaciones TO authenticated,service_role;
+
+CREATE TABLE public.invitaciones(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),grupo_id uuid NOT NULL,creado_por uuid,email text NOT NULL,nombre text NOT NULL,rol text NOT NULL,token text NOT NULL,expira_at timestamptz NOT NULL,usado boolean NOT NULL DEFAULT false);
+ALTER TABLE public.invitaciones ENABLE ROW LEVEL SECURITY;
+CREATE POLICY invitaciones_select ON public.invitaciones FOR SELECT TO authenticated USING(true);
+CREATE POLICY invitaciones_insert ON public.invitaciones FOR INSERT TO authenticated WITH CHECK(true);
+CREATE POLICY invitaciones_update ON public.invitaciones FOR UPDATE TO authenticated USING(true);
+GRANT SELECT,INSERT,UPDATE,DELETE ON public.invitaciones TO authenticated,service_role;
+ALTER ROLE service_role BYPASSRLS;
+
+\ir migration-package.sql
+DO $verify$ BEGIN
+ IF EXISTS(SELECT 1 FROM baseline_evidence b FULL JOIN public.conciliaciones c USING(id) WHERE b.payload IS DISTINCT FROM to_jsonb(c)) THEN RAISE EXCEPTION 'Historical header changed'; END IF;
+ IF has_table_privilege('authenticated','public.conciliaciones','INSERT') OR has_table_privilege('authenticated','public.notificaciones','INSERT') OR has_column_privilege('authenticated','public.invitaciones','rol','UPDATE') THEN RAISE EXCEPTION 'Direct write remains'; END IF;
+ IF NOT has_function_privilege('service_role','public.d002_transicion_conciliacion(uuid,uuid,text,text)','EXECUTE') THEN RAISE EXCEPTION 'Service grant missing'; END IF;
+END $verify$;
+SET ROLE service_role;
+SELECT public.d002_transicion_conciliacion('70000000-0000-0000-0000-000000000099','10000000-0000-0000-0000-000000000001','cerrado_operativo','synthetic close');
+SELECT public.d002_transicion_conciliacion('70000000-0000-0000-0000-000000000099','10000000-0000-0000-0000-000000000002','aprobado','synthetic approval');
+RESET ROLE;
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000002',false);
+DO $verify$ BEGIN IF (public.cerrar_periodo('60000000-0000-0000-0000-000000000001')->>'ok') IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Closure failed'; END IF; END $verify$;
+RESET ROLE;
+DO $verify$ BEGIN
+ IF (SELECT count(*) FROM public.notificaciones)<>2 OR (SELECT count(*) FROM public.firmas_conciliacion)<>2 OR (SELECT estado FROM public.periodos)<>'cerrado' THEN RAISE EXCEPTION 'Integrated evidence missing'; END IF;
+END $verify$;
+SELECT 'D005 PASS: exact consolidated package preserves historical header and integrates transition, notifications, signatures and period closure' AS evidence;

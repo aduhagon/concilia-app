@@ -123,6 +123,12 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE d005_period_test'
           psql -X -v ON_ERROR_STOP=1 -d d005_period_test -f tests/d005/period-fixture.sql
           bash tests/d005/period-concurrency.sh
+      - name: Rehearse exact consolidated D005 package
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'ALTER DATABASE d002_schema_integration RENAME TO d002_schema_before_d005'
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE d002_schema_integration'
+          sha256sum tests/d005/migration-package.sql
+          psql -X -v ON_ERROR_STOP=1 -d d002_schema_integration -f tests/d005/migration-package-check.sql
   application:
     if: github.ref == 'refs/heads/draft/concilia-d005-mvp'
     runs-on: ubuntu-latest

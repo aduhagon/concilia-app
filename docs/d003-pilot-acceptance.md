@@ -1,0 +1,2 @@
+# D003.5 — Pilot acceptance
+Synthetic XLSX input, actual reader and normalizer, actual engine. Expected individual pairs are explicit, groups measured separately (suggestions are not approvals). Test counts are not population-level accuracy. Real representative anonymized files and accounting review remain mandatory. The supplier mapping currently has a single amount column; independent USD/ARS mapping and foreign exchange behavior require further implementation and acceptance. D002 release gates remain unchanged.

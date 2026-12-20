@@ -366,7 +366,7 @@ function compararImportes(
   return { estado: "conciliado_dif_real", dif_ars, dif_usd }
 }
 
-function construirResumen(movs: MovimientoResultado[]): ResultadoConciliacion["resumen"] {
+export function construirResumen(movs: MovimientoResultado[], gruposAceptados: SugerenciaAgrupada[] = []): ResultadoConciliacion["resumen"] {
   const compania = movs.filter((m) => m.origen === "compania")
   const contraparte = movs.filter((m) => m.origen === "contraparte")
 
@@ -380,10 +380,15 @@ function construirResumen(movs: MovimientoResultado[]): ResultadoConciliacion["r
   const saldoCompania = compania.reduce((acc, m) => acc + (m.importe_ars || 0), 0)
   const saldoContraparte = contraparte.reduce((acc, m) => acc + (m.importe_ars || 0), 0)
 
+  const agrupados = new Set(gruposAceptados.flatMap(g=>[...g.movs_lado_n,g.mov_lado_1]))
+  const individuales = movs.filter(m=>m.estado==="conciliado"&&!agrupados.has(m.id_unico)).length / 2
   return {
+    coincidencias_individuales: individuales,
+    grupos_conciliados: gruposAceptados.length,
+    movimientos_conciliados: movs.filter(m=>m.estado==="conciliado"||m.estado==="conciliado_dif_ars"||m.estado==="conciliado_dif_real").length,
     total_compania: compania.length,
     total_contraparte: contraparte.length,
-    conciliados: movs.filter((m) => m.estado === "conciliado").length / 2,
+    conciliados: individuales + gruposAceptados.length,
     conciliados_dif_ars: movs.filter((m) => m.estado === "conciliado_dif_ars").length / 2,
     conciliados_dif_real: movs.filter((m) => m.estado === "conciliado_dif_real").length / 2,
     pendientes_compania: compania.filter((m) => m.estado === "pendiente").length,
@@ -402,4 +407,21 @@ export function asignarIds<T extends { id_unico?: string }>(items: T[]): (T & { 
     ...item,
     id_unico: item.id_unico ?? `m_${idx}_${Math.random().toString(36).slice(2, 8)}`,
   }))
+}
+
+/** Accept only a pending, unique, bilateral group. Original result remains immutable. */
+export function aceptarAgrupacion(resultado: ResultadoConciliacionConLog, id: string, aceptadas: ReadonlySet<string>): ResultadoConciliacionConLog | null {
+  const sug=resultado.sugerencias_agrupadas.find(s=>s.id_unico===id)
+  if(!sug || aceptadas.has(id))return null
+  const ids=[...sug.movs_lado_n,sug.mov_lado_1]
+  if(sug.movs_lado_n.length<2||new Set(ids).size!==ids.length)return null
+  const lookup=new Map(resultado.movimientos.map(m=>[m.id_unico,m]))
+  if(ids.some(k=>lookup.get(k)?.estado!=="pendiente"))return null
+  if(sug.movs_lado_n.some(k=>lookup.get(k)?.origen!==sug.origen_n)||lookup.get(sug.mov_lado_1)?.origen!==sug.origen_1||sug.origen_n===sug.origen_1)return null
+  const selected=new Set(ids)
+  const grupos=resultado.sugerencias_agrupadas.filter(s=>aceptadas.has(s.id_unico)||s.id_unico===id)
+  const movimientos=resultado.movimientos.map(m=>selected.has(m.id_unico)?{
+    ...m,estado:"conciliado" as const,match_id:m.id_unico===sug.mov_lado_1?sug.movs_lado_n[0]:sug.mov_lado_1
+  }:m)
+  return {...resultado,movimientos,resumen:construirResumen(movimientos,grupos)}
 }

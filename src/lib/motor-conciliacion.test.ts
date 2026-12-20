@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { conciliar } from "@/lib/motor-conciliacion"
+import { conciliar, aceptarAgrupacion } from "@/lib/motor-conciliacion"
 import type { MovimientoNorm, PlantillaProveedor, ConstructorClave } from "@/types"
 
 // ─── Helpers de fixtures ──────────────────────────────────────────────────────
@@ -507,5 +507,31 @@ describe("D005 — incomplete group search fails closed",()=>{
  it("suppresses earlier candidate when a later search exhausts its node budget",()=>{
   const rows=[p("small1","compania",60),p("small2","compania",40),...Array.from({length:23},(_,i)=>p("large"+i,"compania",1000+i*10)),p("a-small","contraparte",100),p("z-large","contraparte",100000)]
   expect(conciliar(rows,plantilla()).sugerencias_agrupadas).toHaveLength(0)
+ })
+})
+
+describe("D005 accepted group evidence and summary",()=>{
+ const p=(id:string,origen:"compania"|"contraparte",importe_ars:number)=>mov({id_unico:id,origen,tipo_original:"PAGO",importe_ars})
+ it("counts one group and three movements, leaves the original immutable",()=>{
+  const r=conciliar([p("a","compania",60),p("b","compania",40),p("c","contraparte",100)],plantilla())
+  const id=r.sugerencias_agrupadas[0].id_unico
+  const before=JSON.stringify(r)
+  const n=aceptarAgrupacion(r,id,new Set())!
+  expect(n.resumen).toMatchObject({conciliados:1,coincidencias_individuales:0,grupos_conciliados:1,movimientos_conciliados:3,pendientes_compania:0,pendientes_contraparte:0})
+  expect(JSON.stringify(r)).toBe(before)
+  expect(aceptarAgrupacion(n,id,new Set([id]))).toBeNull()
+  expect(aceptarAgrupacion(n,id,new Set())).toBeNull()
+ })
+ it("counts an independent pair plus a group without fractional totals",()=>{
+  const r=conciliar([p("a","compania",60),p("b","compania",40),p("c","contraparte",100),p("d","compania",200),p("e","contraparte",200)],plantilla())
+  const n=aceptarAgrupacion(r,r.sugerencias_agrupadas[0].id_unico,new Set())!
+  expect(n.resumen).toMatchObject({conciliados:2,coincidencias_individuales:1,grupos_conciliados:1,movimientos_conciliados:5})
+ })
+ it("rejects unknown or overlapping already matched groups",()=>{
+  const r=conciliar([p("a","compania",60),p("b","compania",40),p("c","contraparte",100)],plantilla())
+  expect(aceptarAgrupacion(r,"missing",new Set())).toBeNull()
+  const id=r.sugerencias_agrupadas[0].id_unico
+  const modified={...r,movimientos:r.movimientos.map(m=>m.id_unico==="a"?{...m,estado:"conciliado" as const}:m)}
+  expect(aceptarAgrupacion(modified,id,new Set())).toBeNull()
  })
 })

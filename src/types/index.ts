@@ -128,6 +128,9 @@ export type ResultadoConciliacion = {
     total_compania: number
     total_contraparte: number
     conciliados: number
+    coincidencias_individuales?: number
+    grupos_conciliados?: number
+    movimientos_conciliados?: number
     conciliados_dif_ars: number
     conciliados_dif_real: number
     pendientes_compania: number

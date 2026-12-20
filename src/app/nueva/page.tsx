@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation"
 import { supabase } from "@/lib/supabase-client"
 import { useUser } from "@/lib/user-context"
 import { leerExcel, normalizarCompania, normalizarContraparte, exportarResultadoExcel, obtenerInfoArchivo } from "@/lib/excel-parser"
-import { conciliar, type ResultadoConciliacionConLog } from "@/lib/motor-conciliacion"
+import { conciliar, aceptarAgrupacion, type ResultadoConciliacionConLog } from "@/lib/motor-conciliacion"
 import { armarPapelConciliacion } from "@/lib/papel-conciliacion"
 import type {
   PlantillaProveedor, ResultadoConciliacion,
@@ -781,21 +781,18 @@ export default function NuevaConciliacionPage() {
               rechazadas={sugerenciasRechazadas}
               aceptadas={sugerenciasAceptadas}
               onAceptar={(id) => {
-                const sug = resultado.sugerencias_agrupadas.find(s => s.id_unico === id)
-                if (!sug) return
-                const idsN = new Set(sug.movs_lado_n)
-                for (const m of resultado.movimientos) {
-                  if (idsN.has(m.id_unico) || m.id_unico === sug.mov_lado_1) {
-                    m.estado = "conciliado"
-                    m.match_id = m.id_unico === sug.mov_lado_1 ? sug.movs_lado_n[0] : sug.mov_lado_1
-                  }
-                }
-                setSugerenciasAceptadas(new Set([...sugerenciasAceptadas, id]))
-                setResultado({ ...resultado })
+                if(saveLock.current || runLock.current || sugerenciasRechazadas.has(id)) return
+                const nuevo=aceptarAgrupacion(resultado,id,sugerenciasAceptadas)
+                if(!nuevo){toast.show("La agrupación ya no está disponible.","error");return}
+                const sug=resultado.sugerencias_agrupadas.find(s=>s.id_unico===id)!
+                const ids=new Set([...sug.movs_lado_n,sug.mov_lado_1])
+                setClasificacion(prev=>Object.fromEntries(Object.entries(prev).filter(([key])=>!ids.has(key))))
+                setSugerenciasAceptadas(prev=>new Set([...prev,id]))
+                setResultado(nuevo)
                 toast.show(`Match agrupado aceptado (${sug.movs_lado_n.length} ↔ 1)`, "ok")
               }}
               onRechazar={(id) => {
-                setSugerenciasRechazadas(new Set([...sugerenciasRechazadas, id]))
+                if(!saveLock.current && !runLock.current && !sugerenciasAceptadas.has(id)) setSugerenciasRechazadas(prev=>new Set([...prev,id]))
               }}
             />
           )}
@@ -819,7 +816,7 @@ export default function NuevaConciliacionPage() {
               <div className="flex gap-1 border-b border-ink-200 overflow-x-auto">
                 <Tab active={tabMovs === "pend_cmp"} onClick={() => setTabMovs("pend_cmp")}>Pend. compañía ({resultado.resumen.pendientes_compania})</Tab>
                 <Tab active={tabMovs === "pend_cont"} onClick={() => setTabMovs("pend_cont")}>Pend. contraparte ({resultado.resumen.pendientes_contraparte})</Tab>
-                <Tab active={tabMovs === "conciliados"} onClick={() => setTabMovs("conciliados")}>Conciliados ({resultado.resumen.conciliados})</Tab>
+                <Tab active={tabMovs === "conciliados"} onClick={() => setTabMovs("conciliados")}>Conciliados ({resultado.movimientos.filter(m=>m.estado==="conciliado").length} mov.)</Tab>
                 <Tab active={tabMovs === "dif_cambio"} onClick={() => setTabMovs("dif_cambio")}>Dif. cambio ({resultado.resumen.conciliados_dif_ars})</Tab>
                 <Tab active={tabMovs === "dif_real"} onClick={() => setTabMovs("dif_real")}>Dif. real ({resultado.resumen.conciliados_dif_real})</Tab>
                 <Tab active={tabMovs === "ajustes_propios"} onClick={() => setTabMovs("ajustes_propios")}>Ajustes propios</Tab>

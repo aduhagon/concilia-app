@@ -67,6 +67,8 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE d002_save_candidate'
           psql -X -v ON_ERROR_STOP=1 -d d002_save_candidate -f tests/d002/save-fixture.sql
+      - name: Execute concurrent full-table save and transition candidates
+        run: bash tests/d002/candidate-concurrency.sh
   application:
     if: github.ref == 'refs/heads/draft/concilia-d002-seguridad'
     runs-on: ubuntu-latest

@@ -31,3 +31,21 @@ const allowed=await ad.c.from('usuarios').update({rol:'supervisor'}).eq('id',op.
 const final=await admin.from('usuarios').select('id,rol');assert.ifError(final.error)
 assert.equal(final.data.find(x=>x.id===op.id).rol,'supervisor');assert.equal(final.data.find(x=>x.id===other.id).rol,'operativo')
 console.log('LIVE AUTH PASS: real password authentication, JWT identity, RLS group isolation, inactive user, escalation denial and audit actor integrity')
+
+const session=await other.c.auth.getSession();assert.ifError(session.error)
+const token=session.data.session.access_token
+const call=async(token,password)=>fetch('http://127.0.0.1:3000/api/usuarios/password',{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify({password})})
+const newPassword='D002-new-synthetic-password-2026!'
+assert.equal((await call(null,newPassword)).status,401)
+assert.equal((await call('invalid',newPassword)).status,401)
+assert.equal((await call(token,'short')).status,400)
+const inactiveSession=await inactive.c.auth.getSession()
+assert.equal((await call(inactiveSession.data.session.access_token,newPassword)).status,403)
+const direct=await other.c.rpc('d002_completar_primer_login',{p_actor:other.id});assert.ok(direct.error)
+const changed=await call(token,newPassword)
+assert.equal(changed.status,200,await changed.text())
+const profile=await admin.from('usuarios').select('primer_login,rol,grupo_id').eq('id',other.id).single()
+assert.ifError(profile.error);assert.equal(profile.data.primer_login,false);assert.equal(profile.data.rol,'operativo');assert.equal(profile.data.grupo_id,groupB)
+assert.ok((await client(anon).auth.signInWithPassword({email:other.email,password})).error)
+const login=await client(anon).auth.signInWithPassword({email:other.email,password:newPassword});assert.ifError(login.error);assert.equal(login.data.user.id,other.id)
+console.log('LIVE PASSWORD PASS: actual Next route, GoTrue password change, own profile completion, old password rejected, inactive and direct RPC denied')

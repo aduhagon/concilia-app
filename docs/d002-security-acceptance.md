@@ -22,10 +22,18 @@ Production backup and restore: not verified.
 ## Release gates
 No production credentials in CI. No production migration, merge, or deployment.
 Synthetic fixture tests do not establish full Supabase integration compatibility.
-All tests above remain pending until executed and evidenced.
+Acceptance is limited to the evidence below; production release remains blocked.
 
 ## 2026-12-19 follow-up
 - Workflow 50536464865 on 5e052b5: PostgreSQL 17 and application jobs successful, including concurrent duplicate save model.
 - Read-only production catalog inspection confirmed the ten relevant table names, transition columns, state constraint and signature type constraint. No business rows or writes used.
 - Candidate guard now rejects direct protected-state inserts/updates and freezes evidence at operational closure as well as approval. Negative regression added; CI result pending.
 - Full-schema transactional save, end-to-end UI and backup restore evidence remain release blockers.
+
+## 2026-12-20 acceptance evidence
+- Tested revision: `1c058935b7eee8313c4b90d329b58cd0ad1a35b2`; [workflow 50564512941](https://github.com/aduhagon/concilia-app/actions/runs/50564512941), both jobs completed successfully.
+- PostgreSQL job 156022334495: identity RLS, approval, immutability, transition, save, concurrent full-table candidates, joint schema-shape integration and synthetic backup restore all passed.
+- Application job 156022334776: build, typecheck, unit regression and Chromium against isolated HTTP/SQL fixture passed.
+- These are synthetic tests, not a live Supabase end-to-end acceptance or production restore. SQL candidates remain under tests/d002; deployment requires a separately reviewed migration and rollback plan.
+- Production backup inventory and latest successful timestamp cannot be verified with available connector actions. See https://supabase.com/docs/guides/platform/backups (updated 2026-11-12) and project dashboard Database > Backups. No restore, export of business data, or paid resource authorized. Storage objects are not included in database backups; verify separately if used.
+- Decision: NO-GO for production; pause pending direct backup evidence and explicit release review. Do not repeat passing CI solely to check unchanged code.

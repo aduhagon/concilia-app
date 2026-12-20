@@ -7,40 +7,47 @@ import type { MapeoCompania, MapeoContraparte, MovimientoNorm } from "@/types"
 
 export function parsearNumero(val: unknown): number {
   if (val === null || val === undefined || val === "") return 0
-  if (typeof val === "number") return val
-  const s = String(val).replace(/\./g, "").replace(",", ".").trim()
-  const n = parseFloat(s)
-  return isNaN(n) ? 0 : n
+  if (typeof val === "number" && Number.isFinite(val)) return val
+  if (typeof val !== "string") throw new Error("Importe inválido")
+  const s = val.trim()
+  if (!s) return 0
+  // Argentine grouping is retained for a single separator followed by three digits.
+  // Mixed separators must have valid grouping; ungrouped decimal text may use either.
+  let canonical: string
+  if (/^[+-]?\d{1,3}(?:\.\d{3})+(?:,\d+)?$/.test(s)) canonical=s.replace(/\./g,"").replace(",",".")
+  else if (/^[+-]?\d{1,3}(?:,\d{3})+\.\d+$/.test(s)) canonical=s.replace(/,/g,"")
+  else if (/^[+-]?\d+(?:[.,]\d+)?$/.test(s)) canonical=s.replace(",",".")
+  else throw new Error("Importe inválido")
+  const n=Number(canonical)
+  if (!Number.isFinite(n)) throw new Error("Importe fuera de rango")
+  return n
 }
 
-function parsearFecha(val: unknown): Date | null {
+function importeFila(f: Record<string, unknown>, campo: string, idx: number, origen: string): number {
+  try { return parsearNumero(f[campo]) }
+  catch { throw new Error(origen + ": fila de datos " + (idx+1) + ", columna " + campo + ": importe inválido. Corregí el archivo antes de continuar.") }
+}
+
+function fechaValida(y: number,m: number,d: number): Date | null {
+  const fecha=new Date(0)
+  fecha.setFullYear(y,m-1,d)
+  fecha.setHours(0,0,0,0)
+  return fecha.getFullYear()===y && fecha.getMonth()===m-1 && fecha.getDate()===d ? fecha : null
+}
+
+export function parsearFecha(val: unknown): Date | null {
   if (val === null || val === undefined || val === "") return null
-
-  // Excel serial number
-  if (typeof val === "number") {
-    const d = XLSX.SSF.parse_date_code(val)
-    if (d) return new Date(d.y, d.m - 1, d.d)
+  if (typeof val === "number" && Number.isFinite(val)) {
+    const d=XLSX.SSF.parse_date_code(val)
+    return d ? fechaValida(d.y,d.m,d.d) : null
   }
-
-  // String
-  if (typeof val === "string") {
-    // dd/mm/yyyy o dd-mm-yyyy
-    const match = val.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/)
-    if (match) {
-      const [, d, m, y] = match
-      const year = y.length === 2 ? 2000 + parseInt(y) : parseInt(y)
-      return new Date(year, parseInt(m) - 1, parseInt(d))
-    }
-    // yyyy-mm-dd (ISO)
-    const iso = val.match(/^(\d{4})-(\d{2})-(\d{2})/)
-    if (iso) {
-      const [, y, m, d] = iso
-      return new Date(parseInt(y), parseInt(m) - 1, parseInt(d))
-    }
-    const d = new Date(val)
-    if (!isNaN(d.getTime())) return d
-  }
-
+  if (val instanceof Date) return Number.isFinite(val.getTime()) ? new Date(val.getTime()) : null
+  if (typeof val !== "string") return null
+  const s=val.trim()
+  const local=s.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{2}|\d{4})$/)
+  if(local) return fechaValida(Number(local[3])+(local[3].length===2?2000:0),Number(local[2]),Number(local[1]))
+  const iso=s.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if(iso) return fechaValida(Number(iso[1]),Number(iso[2]),Number(iso[3]))
   return null
 }
 
@@ -89,9 +96,9 @@ export function normalizarCompania(
   return filas
     .map((f, idx) => {
       const importeArs =
-        parsearNumero(f[mapeo.importe_ars]) * (mapeo.importe_ars_invertir ? -1 : 1)
+        importeFila(f,mapeo.importe_ars,idx,"Compañía") * (mapeo.importe_ars_invertir ? -1 : 1)
       const importeUsd =
-        (mapeo.importe_usd ? parsearNumero(f[mapeo.importe_usd]) : 0) *
+        (mapeo.importe_usd ? importeFila(f,mapeo.importe_usd,idx,"Compañía") : 0) *
         (mapeo.importe_usd_invertir ? -1 : 1)
 
       const moneda = mapeo.moneda ? parsearMoneda(f[mapeo.moneda]) : null
@@ -116,7 +123,7 @@ export function normalizarCompania(
         raw: f,
       }
     })
-    .filter((m) => m.tipo_original !== "" || m.importe_ars !== 0)
+    .filter((m) => Object.values(m.raw).some(v => v !== null && v !== undefined && String(v).trim() !== ""))
 }
 
 // ============================================================
@@ -135,12 +142,12 @@ export function normalizarContraparte(
       let importe: number
 
       if (mapeo.importe_a_favor_cliente && mapeo.importe_a_favor_contraparte) {
-        const favor = parsearNumero(f[mapeo.importe_a_favor_cliente])
-        const contra = parsearNumero(f[mapeo.importe_a_favor_contraparte])
+        const favor = importeFila(f,mapeo.importe_a_favor_cliente,idx,"Contraparte")
+        const contra = importeFila(f,mapeo.importe_a_favor_contraparte,idx,"Contraparte")
         importe = favor - contra
       } else {
         importe =
-          parsearNumero(f[mapeo.importe]) * (mapeo.importe_invertir ? -1 : 1)
+          importeFila(f,mapeo.importe,idx,"Contraparte") * (mapeo.importe_invertir ? -1 : 1)
       }
 
       const moneda = mapeo.moneda ? parsearMoneda(f[mapeo.moneda]) : null
@@ -165,7 +172,7 @@ export function normalizarContraparte(
         raw: f,
       }
     })
-    .filter((m) => m.tipo_original !== "" || m.importe_ars !== 0)
+    .filter((m) => Object.values(m.raw).some(v => v !== null && v !== undefined && String(v).trim() !== ""))
 }
 
 // ============================================================

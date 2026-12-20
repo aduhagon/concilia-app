@@ -1,7 +1,8 @@
 {
   "git": {
     "deploymentEnabled": {
-      "draft/concilia-d002-seguridad": false
+      "draft/concilia-d002-seguridad": false,
+      "draft/concilia-d003-motor": false
     }
   }
 }

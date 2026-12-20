@@ -186,5 +186,9 @@ DO $test$ BEGIN
  RAISE EXCEPTION 'Grouped movement reused';
  EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
 END $test$;
+DO $test$ DECLARE r jsonb; BEGIN
+ SELECT public.d005_rebuild_summary('70000000-0000-0000-0000-000000000096') INTO r;
+ IF NOT r @> '{"conciliados":1,"coincidencias_individuales":0,"grupos_conciliados":1,"movimientos_conciliados":3,"pendientes_compania":0,"pendientes_contraparte":0,"saldo_compania_ars":100,"saldo_contraparte_ars":100}'::jsonb THEN RAISE EXCEPTION 'Grouped summary mismatch: %',r; END IF;
+END $test$;
 ROLLBACK;
 SELECT 'D005 PASS: group amounts verified and individual overlap denied' AS evidence;

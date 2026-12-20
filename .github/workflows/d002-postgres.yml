@@ -87,11 +87,26 @@ jobs:
   application:
     if: github.ref == 'refs/heads/draft/concilia-d002-seguridad'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: d002
+          POSTGRES_PASSWORD: synthetic-only
+          POSTGRES_DB: d002_schema_integration
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U d002 -d d002_schema_integration" --health-interval 5s --health-timeout 5s --health-retries 10
     env:
-      NEXT_PUBLIC_SUPABASE_URL: https://example.invalid
-      NEXT_PUBLIC_SUPABASE_ANON_KEY: synthetic-ci-only
-      SUPABASE_SERVICE_ROLE_KEY: synthetic-ci-only
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: d002
+      PGPASSWORD: synthetic-only
+      PGDATABASE: d002_schema_integration
+      NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: synthetic-browser-anon
+      SUPABASE_SERVICE_ROLE_KEY: synthetic-browser-service
       NEXT_TELEMETRY_DISABLED: "1"
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -105,3 +120,7 @@ jobs:
         run: npx --no-install tsc --noEmit
       - name: Existing unit regression
         run: npm test
+      - name: Seed disposable browser database
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/d002/browser-seed.sql
+      - name: Exercise Chromium and real SQL candidates through isolated HTTP fixture
+        run: node tests/d002/browser-smoke.mjs

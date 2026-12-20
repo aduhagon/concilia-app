@@ -40,6 +40,14 @@ CREATE POLICY usuarios_update ON public.usuarios FOR UPDATE TO authenticated USI
 CREATE POLICY audit_log_insert ON public.audit_log FOR INSERT TO authenticated WITH CHECK(grupo_id=get_mi_grupo_id());
 INSERT INTO public.conciliaciones(id,usuario_id,contraparte_id,cuenta_proveedor_id,periodo_id,estado,resumen)
 VALUES('70000000-0000-0000-0000-000000000099','10000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000001','50000000-0000-0000-0000-000000000001','60000000-0000-0000-0000-000000000001','finalizada','{}');
+-- Historical shapes observed in the production preflight, synthetic values only.
+INSERT INTO public.periodos(id,grupo_id,label,anio,mes,fecha_inicio,fecha_fin,estado)
+VALUES('60000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000001','Noviembre 2026',2026,11,'2026-11-01','2026-11-30','cerrado');
+INSERT INTO public.conciliaciones(id,usuario_id,contraparte_id,cuenta_proveedor_id,periodo_id,estado,resumen)
+VALUES
+('70000000-0000-0000-0000-000000000097','10000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000001','50000000-0000-0000-0000-000000000001',NULL,'finalizada','{}'),
+('70000000-0000-0000-0000-000000000098','10000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000001','50000000-0000-0000-0000-000000000001','60000000-0000-0000-0000-000000000002','aprobado','{}');
+CREATE TEMP TABLE baseline_periods AS SELECT id,to_jsonb(p) AS payload FROM public.periodos p WHERE estado='cerrado';
 CREATE TEMP TABLE baseline_evidence AS SELECT id,to_jsonb(c) AS payload FROM public.conciliaciones c;
 
 ALTER ROLE service_role BYPASSRLS;
@@ -81,7 +89,7 @@ SELECT set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000002'
 DO $verify$ BEGIN IF (public.cerrar_periodo('60000000-0000-0000-0000-000000000001')->>'ok') IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Closure failed'; END IF; END $verify$;
 RESET ROLE;
 DO $verify$ BEGIN
- IF (SELECT count(*) FROM public.notificaciones)<>2 OR (SELECT count(*) FROM public.firmas_conciliacion)<>2 OR (SELECT estado FROM public.periodos)<>'cerrado' THEN RAISE EXCEPTION 'Integrated evidence missing'; END IF;
+ IF (SELECT count(*) FROM public.notificaciones)<>2 OR (SELECT count(*) FROM public.firmas_conciliacion)<>2 OR (SELECT estado FROM public.periodos WHERE id='60000000-0000-0000-0000-000000000001')<>'cerrado' THEN RAISE EXCEPTION 'Integrated evidence missing'; END IF;
 END $verify$;
 SELECT 'D005 PASS: exact consolidated package preserves historical header and integrates transition, notifications, signatures and period closure' AS evidence;
 
@@ -116,3 +124,25 @@ DO $test$ BEGIN
  BEGIN DELETE FROM public.periodos WHERE estado='cerrado'; RAISE EXCEPTION 'Closed period deleted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $test$;
 SELECT 'D005 PASS: period identity and closed evidence preserved' AS evidence;
+
+-- A migrated historical record remains readable but cannot be transitioned without an authorized remediation.
+SET ROLE service_role;
+DO $test$ BEGIN
+ IF (SELECT count(*) FROM public.conciliaciones WHERE id IN ('70000000-0000-0000-0000-000000000097','70000000-0000-0000-0000-000000000098'))<>2 THEN RAISE EXCEPTION 'Historical records missing'; END IF;
+ BEGIN
+  PERFORM public.d002_transicion_conciliacion('70000000-0000-0000-0000-000000000097','10000000-0000-0000-0000-000000000001','cerrado_operativo','legacy test');
+  RAISE EXCEPTION 'Null-period transition allowed';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN
+  PERFORM public.d002_transicion_conciliacion('70000000-0000-0000-0000-000000000098','10000000-0000-0000-0000-000000000002','reabierto','legacy test');
+  RAISE EXCEPTION 'Closed-period reopening allowed';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $test$;
+RESET ROLE;
+DO $test$ BEGIN
+ IF EXISTS(SELECT 1 FROM baseline_evidence b LEFT JOIN public.conciliaciones c USING(id)
+ WHERE b.id IN ('70000000-0000-0000-0000-000000000097','70000000-0000-0000-0000-000000000098') AND b.payload IS DISTINCT FROM to_jsonb(c)) THEN RAISE EXCEPTION 'Legacy header altered'; END IF;
+ IF EXISTS(SELECT 1 FROM baseline_periods b LEFT JOIN public.periodos p USING(id) WHERE b.payload IS DISTINCT FROM to_jsonb(p)) THEN RAISE EXCEPTION 'Historical closed period altered'; END IF;
+ IF (SELECT count(*) FROM public.firmas_conciliacion)<>2 OR (SELECT count(*) FROM public.notificaciones)<>2 THEN RAISE EXCEPTION 'Denied legacy transitions generated side effects'; END IF;
+END $test$;
+SELECT 'D005 PASS: synthetic null-period and closed-period records preserved with denied transitions' AS evidence;

@@ -40,3 +40,5 @@ Read-only production catalog inspection 2026-12-20: two active organizations, ze
 Prior balance regression 50693617836 passed. Added period identity immutability and open-only insertion, closed/evidenced deletion guard and revoked client delete/truncate. Conservative design prohibits renaming or changing dates even for empty periods; correction requires reviewed administrative workflow. Exact package CI pending; actual role policies and expected account completeness remain open.
 
 Read-only production compatibility preflight recorded in docs/d005-production-preflight.md; 3 closed periods, 4 reconciliations including 1 without period. Preserve legacy evidence; no automated backfill. Full schema/recovery/acceptance still NO-GO.
+
+Period identity regression 50693865955 passed. Extended exact-package fixture with synthetic historical null-period and approved closed-period records, pre/post header comparison and denied transition side-effect checks. Service-role readability only; actual historical authenticated read/export and existing signatures still require independent verification. CI pending. No production records copied or modified.

@@ -102,3 +102,17 @@ SELECT set_config('request.jwt.claim.sub','90000000-0000-0000-0000-000000000001'
 SELECT public.set_grupo_activo('20000000-0000-0000-0000-000000000001',true);
 RESET ROLE;
 SELECT 'D005 PASS: restrictive notification RLS denies suspended session' AS evidence;
+
+GRANT SELECT,INSERT,UPDATE ON public.periodos TO authenticated;
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000002',false);
+DO $test$ BEGIN
+ BEGIN UPDATE public.periodos SET label='changed'; RAISE EXCEPTION 'Period identity changed'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN UPDATE public.periodos SET grupo_id='20000000-0000-0000-0000-000000000002'; RAISE EXCEPTION 'Period transferred'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ IF has_table_privilege('authenticated','public.periodos','DELETE') THEN RAISE EXCEPTION 'Period delete grant remains'; END IF;
+END $test$;
+RESET ROLE;
+DO $test$ BEGIN
+ BEGIN DELETE FROM public.periodos WHERE estado='cerrado'; RAISE EXCEPTION 'Closed period deleted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $test$;
+SELECT 'D005 PASS: period identity and closed evidence preserved' AS evidence;

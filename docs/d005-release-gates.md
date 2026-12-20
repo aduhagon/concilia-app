@@ -42,3 +42,5 @@ Prior balance regression 50693617836 passed. Added period identity immutability 
 Read-only production compatibility preflight recorded in docs/d005-production-preflight.md; 3 closed periods, 4 reconciliations including 1 without period. Preserve legacy evidence; no automated backfill. Full schema/recovery/acceptance still NO-GO.
 
 Period identity regression 50693865955 passed. Extended exact-package fixture with synthetic historical null-period and approved closed-period records, pre/post header comparison and denied transition side-effect checks. Service-role readability only; actual historical authenticated read/export and existing signatures still require independent verification. CI pending. No production records copied or modified.
+
+Added post-migration D005 synthetic pg_dump/pg_restore into separate database on the same disposable PG17 cluster, SHA256 archive and deterministic 13-table fingerprints, RLS/grants/triggers/RPC comparison and denied historical transition with no side effects. CI pending. Same-cluster synthetic recovery is not production backup, independent disaster recovery, real RPO/RTO or Supabase Auth/storage recovery.

@@ -129,6 +129,10 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE d002_schema_integration'
           sha256sum tests/d005/migration-package.sql
           psql -X -v ON_ERROR_STOP=1 -d d002_schema_integration -f tests/d005/migration-package-check.sql
+      - name: Restore consolidated D005 synthetic backup and compare evidence
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash tests/d005/recovery-rehearsal.sh
   application:
     if: github.ref == 'refs/heads/draft/concilia-d005-mvp'
     runs-on: ubuntu-latest

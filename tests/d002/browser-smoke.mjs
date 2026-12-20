@@ -201,7 +201,7 @@ try {
   await setInput('input[placeholder="Ej: Mayo 2026, Q1 2026, etc."]',"Diciembre 2026")
   await waitText("Archivos del período")
   for(const label of ["Saldo final Compañía ARS","Saldo final Contraparte ARS"]){
-    await js("(()=>{const l=[...document.querySelectorAll('label')].find(e=>e.innerText.trim()==="+q(label)+");const e=l.parentElement.querySelector('input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'250');e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));return true})()")
+    await js("(()=>{const l=[...document.querySelectorAll('label')].find(e=>e.textContent.trim()==="+q(label)+");const e=l.parentElement.querySelector('input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'250');e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));return true})()")
   }
   const paths=[join(tmp,"synthetic-company.xlsx"),join(tmp,"synthetic-supplier.xlsx")]
   for(let i=0;i<2;i++){

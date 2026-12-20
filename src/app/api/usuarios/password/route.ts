@@ -21,8 +21,14 @@ export async function POST(req: NextRequest) {
     const profile = await db.from("usuarios").select("id,activo").eq("id",user.id).single()
     if (profile.error || !profile.data?.activo) return NextResponse.json({error:"Usuario no habilitado"},{status:403})
     // GoTrue validates the caller session and changes only their own password.
-    const changed = await auth.auth.updateUser({password})
-    if (changed.error || changed.data.user?.id !== user.id)
+    const changed = await fetch(url.replace(/\/$/, "") + "/auth/v1/user", {
+      method: "PUT",
+      headers: { apikey: anon, Authorization: "Bearer " + token, "Content-Type": "application/json" },
+      body: JSON.stringify({ password }),
+      cache: "no-store",
+    })
+    const changedUser = changed.ok ? await changed.json() : null
+    if (!changed.ok || changedUser?.id !== user.id)
       return NextResponse.json({error:"No se pudo actualizar la contraseña"},{status:400})
     const result = await db.rpc("d002_completar_primer_login",{p_actor:user.id})
     if (result.error) return NextResponse.json({error:"Contraseña actualizada, pero falta completar el perfil. Reintentá o contactá al administrador."},{status:409})

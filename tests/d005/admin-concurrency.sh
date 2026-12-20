@@ -18,10 +18,12 @@ COMMIT;
 SQL
 pid=$!
 # Confirm the first connection holds the group row lock before starting the second.
+ready=0
 for i in $(seq 1 40); do
- if psql -X -Atc "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND query LIKE 'SELECT pg_sleep(3)%' AND state='active'" | grep -qx 1; then break; fi
+ if psql -X -Atc "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND query LIKE 'SELECT pg_sleep(3)%' AND state='active'" | grep -qx 1; then ready=1; break; fi
  sleep 0.1
 done
+if [[ "$ready" != 1 ]]; then cat "$tmp/first"; wait "$pid" || true; exit 1; fi
 set +e
 psql -X -v ON_ERROR_STOP=1 >"$tmp/second" 2>&1 <<SQL
 SET ROLE authenticated;

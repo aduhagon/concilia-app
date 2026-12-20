@@ -49,10 +49,6 @@ jobs:
           SQL
       - name: Verify invitation claim under actual PostgreSQL lock contention
         run: bash tests/d002/invitation-concurrency.sh
-      - name: Verify last administrator under PostgreSQL contention
-        run: |
-          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE d005_admin_test'
-          bash tests/d005/admin-concurrency.sh
       - name: Execute identity RLS regression
         run: psql -X -v ON_ERROR_STOP=1 -f tests/d002/identity-fixture.sql
       - name: Execute atomic approval model
@@ -113,6 +109,10 @@ jobs:
           docker exec "$POSTGRES_CONTAINER" pg_dump -U d002 -Fc d002_schema_integration > "$archive"
           docker exec -i "$POSTGRES_CONTAINER" pg_restore -U d002 --exit-on-error -d d002_schema_restore < "$archive"
           psql -X -v ON_ERROR_STOP=1 -d d002_schema_restore -f tests/d002/schema-restore.sql
+      - name: Verify last administrator under PostgreSQL contention
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE d005_admin_test'
+          bash tests/d005/admin-concurrency.sh
   application:
     if: github.ref == 'refs/heads/draft/concilia-d005-mvp'
     runs-on: ubuntu-latest

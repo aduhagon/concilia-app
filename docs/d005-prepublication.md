@@ -13,3 +13,6 @@ No automatic legacy data remediation; preserve originals.
 
 ## 2026-12-20 evidence update
 Owner screenshot confirms daily physical backups (latest 06:01:36 UTC, dates Dec 13–20 visible); availability gate satisfied, independent real restore remains open. See d005-backup-availability.md. Run 50694656389 passed application and PostgreSQL; 152/152 tests; ESLint inventory 106 findings (61 errors, 45 warnings), not a clean lint gate. Rule counts parsed from logs: {"warning @typescript-eslint/no-unused-vars":34,"error @typescript-eslint/no-explicit-any":36,"error react/no-unescaped-entities":4,"error prefer-const":1,"warning jsx-a11y/alt-text":1,"warning react-hooks/exhaustive-deps":2,"error react-hooks/immutability":1}. Classify material risks and fix or document disposition before release. No production changes.
+
+## Latest validated baseline
+Commit a1a51c42e9691f6ce4b3b7d1a79bbd9d5306368d; run 50696501913, 158/158, 0 production dependency vulnerabilities, 105 lint findings (60 errors/45 warnings); six-row synthetic workbook pilot residual zero; recovery passed. Subsequent authorized tolerance candidate requires CI. NO-GO remains pending full actual compatibility, representative accounting acceptance and real restoration.

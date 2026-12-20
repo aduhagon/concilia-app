@@ -74,6 +74,9 @@ ALTER TABLE public.notificaciones ENABLE ROW LEVEL SECURITY;
 CREATE POLICY fixture_notification_select ON public.notificaciones FOR SELECT TO authenticated USING(usuario_id=auth.uid());
 CREATE POLICY fixture_notification_update ON public.notificaciones FOR UPDATE TO authenticated USING(usuario_id=auth.uid()) WITH CHECK(usuario_id=auth.uid());
 INSERT INTO public.super_admins VALUES ('90000000-0000-0000-0000-000000000001');
+CREATE TABLE public.plantillas_proveedor(id uuid PRIMARY KEY,contraparte_id uuid,config jsonb NOT NULL,reglas_tipos jsonb NOT NULL);
+INSERT INTO public.plantillas_proveedor VALUES('83000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000001','{"tolerancia_importe":1}','[{"id":"pago","tipo_compania":["PAGO"],"tipo_contraparte":["PAGO"],"metodo_match":"importe_fecha","tolerancia_importe_override":0.01}]');
+GRANT SELECT,UPDATE ON public.plantillas_proveedor TO service_role;
 \ir migration-package.sql
 DO $verify$ BEGIN
  IF EXISTS(SELECT 1 FROM baseline_evidence b FULL JOIN public.conciliaciones c USING(id) WHERE b.payload IS DISTINCT FROM to_jsonb(c)) THEN RAISE EXCEPTION 'Historical header changed'; END IF;
@@ -209,15 +212,20 @@ BEGIN
  jsonb_build_object('id','81000000-0000-0000-0000-000000000001','origen','compania','nombre_original','synthetic-a.xlsx','hash_sha256',repeat('a',64),'filas_detectadas',2,'filas_procesadas',2),
  jsonb_build_object('id','81000000-0000-0000-0000-000000000002','origen','contraparte','nombre_original','synthetic-b.xlsx','hash_sha256',repeat('b',64),'filas_detectadas',1,'filas_procesadas',1));
  m:='[
- {"id":"82000000-0000-0000-0000-000000000001","archivo_fuente_id":"81000000-0000-0000-0000-000000000001","origen":"compania","importe_ars":60,"importe_usd":6,"moneda":"ARS","estado_conciliacion":"conciliado"},
- {"id":"82000000-0000-0000-0000-000000000002","archivo_fuente_id":"81000000-0000-0000-0000-000000000001","origen":"compania","importe_ars":40,"importe_usd":4,"moneda":"ARS","estado_conciliacion":"conciliado"},
- {"id":"82000000-0000-0000-0000-000000000003","archivo_fuente_id":"81000000-0000-0000-0000-000000000002","origen":"contraparte","importe_ars":100,"importe_usd":10,"moneda":"ARS","estado_conciliacion":"conciliado"}]';
+ {"id":"82000000-0000-0000-0000-000000000001","archivo_fuente_id":"81000000-0000-0000-0000-000000000001","origen":"compania","importe_ars":60,"importe_usd":6,"moneda":"ARS","estado_conciliacion":"conciliado","tipo_original":"PAGO","tipo_normalizado":"pago"},
+ {"id":"82000000-0000-0000-0000-000000000002","archivo_fuente_id":"81000000-0000-0000-0000-000000000001","origen":"compania","importe_ars":40,"importe_usd":4,"moneda":"ARS","estado_conciliacion":"conciliado","tipo_original":"PAGO","tipo_normalizado":"pago"},
+ {"id":"82000000-0000-0000-0000-000000000003","archivo_fuente_id":"81000000-0000-0000-0000-000000000002","origen":"contraparte","importe_ars":100,"importe_usd":10,"moneda":"ARS","estado_conciliacion":"conciliado","tipo_original":"PAGO","tipo_normalizado":"pago"}]';
  g:='[{"tipo":"N_a_1","movs_lado_n":["82000000-0000-0000-0000-000000000001","82000000-0000-0000-0000-000000000002"],"mov_lado_1":"82000000-0000-0000-0000-000000000003","total_lado_n_ars":100,"total_lado_n_usd":10,"importe_lado_1_ars":100,"importe_lado_1_usd":10,"diferencia_ars":0,"diferencia_usd":0}]';
  BEGIN
  PERFORM public.d002_guardar_conciliacion(rid,actor,h,a,m,'[]','[]');
  RAISE EXCEPTION 'Matched rows without evidence accepted';
  EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
  IF EXISTS(SELECT 1 FROM public.conciliaciones WHERE id=rid) OR EXISTS(SELECT 1 FROM public.movimientos WHERE conciliacion_id=rid) OR EXISTS(SELECT 1 FROM public.archivos_fuente WHERE conciliacion_id=rid) THEN RAISE EXCEPTION 'Invalid save left partial evidence'; END IF;
+ BEGIN
+ PERFORM public.d002_guardar_conciliacion(rid,actor,h,a,jsonb_set(m,'{2,importe_ars}','100.50'),jsonb_set(jsonb_set(g,'{0,importe_lado_1_ars}','100.50'),'{0,diferencia_ars}','-0.50'),'[]');
+ RAISE EXCEPTION 'Rule override tolerance bypassed';
+ EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+ IF EXISTS(SELECT 1 FROM public.conciliaciones WHERE id=rid) THEN RAISE EXCEPTION 'Tolerance rejection left partial save'; END IF;
  IF public.d002_guardar_conciliacion(rid,actor,h,a,m,g,'[]') IS DISTINCT FROM rid THEN RAISE EXCEPTION 'Save id mismatch'; END IF;
  SELECT resumen INTO r FROM public.conciliaciones WHERE id=rid;
  IF r IS NULL OR r ? 'forged' OR NOT r @> '{"total_compania":2,"total_contraparte":1,"conciliados":1,"coincidencias_individuales":0,"grupos_conciliados":1,"movimientos_conciliados":3,"pendientes_compania":0,"pendientes_contraparte":0,"saldo_compania_ars":100,"saldo_contraparte_ars":100,"diferencia_final_ars":0}'::jsonb THEN RAISE EXCEPTION 'Client summary persisted or mismatch: %',r; END IF;

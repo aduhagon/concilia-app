@@ -17,6 +17,7 @@ import { Upload, Play, Download, AlertCircle, CheckCircle2, FileSpreadsheet, Tra
 import ProgresoEjecucion, { type EtapaProceso } from "@/components/ProgresoEjecucion"
 import TablaConFiltros from "@/components/TablaConFiltros"
 import { resumirExcepciones } from "@/lib/d004-excepciones"
+import { validarArchivosImportacion } from "@/lib/d004-importacion"
 import EditorSaldos from "@/components/EditorSaldos"
 import EditorAjustes from "@/components/EditorAjustes"
 import ClasificadorPendientes from "@/components/ClasificadorPendientes"
@@ -195,6 +196,8 @@ export default function NuevaConciliacionPage() {
       setFilasContraparte(contRaw.filas.length)
       ;(window as any).__contRawFilas = contRaw.filas.length
 
+      const problemas=validarArchivosImportacion(cmpRaw,contRaw,plantilla)
+      if(problemas.length) throw new Error(problemas.join(" · "))
       setEtapa("normalizando")
       await new Promise(r => setTimeout(r, 0))
       const movsCmp = normalizarCompania(cmpRaw.filas, plantilla.mapeo_compania, "c")

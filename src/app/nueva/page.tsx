@@ -16,6 +16,7 @@ import type {
 import { Upload, Play, Download, AlertCircle, CheckCircle2, FileSpreadsheet, Trash2, Save, Loader2 } from "lucide-react"
 import ProgresoEjecucion, { type EtapaProceso } from "@/components/ProgresoEjecucion"
 import TablaConFiltros from "@/components/TablaConFiltros"
+import { resumirExcepciones } from "@/lib/d004-excepciones"
 import EditorSaldos from "@/components/EditorSaldos"
 import EditorAjustes from "@/components/EditorAjustes"
 import ClasificadorPendientes from "@/components/ClasificadorPendientes"
@@ -179,6 +180,11 @@ export default function NuevaConciliacionPage() {
     if (!plantilla || !archivoCmp || !archivoCont) return
     setEtapa("leyendo_compania")
     setError(null)
+    // A new execution must never retain the previous result or row-index classifications.
+    setResultado(null)
+    setClasificacion({})
+    setSugerenciasAceptadas(new Set())
+    setSugerenciasRechazadas(new Set())
     try {
       const cmpRaw = await leerExcel(archivoCmp)
       setFilasCompania(cmpRaw.filas.length)
@@ -392,6 +398,7 @@ export default function NuevaConciliacionPage() {
 
   const pendientes = resultado?.movimientos.filter((m) => m.estado === "pendiente") ?? []
   const sinClasif = pendientes.filter((m) => !clasificacion[m.id_unico]).length
+  const excepciones = resultado && papel ? resumirExcepciones(resultado,papel,clasificacion,sugerenciasAceptadas,sugerenciasRechazadas) : null
   const contraparteName = contrapartes.find((c) => c.id === contraparteId)?.nombre
 
   function limpiarBorrador() {
@@ -674,6 +681,31 @@ export default function NuevaConciliacionPage() {
             </div>
           </div>
 
+          {excepciones && (
+            <div className="card space-y-3" aria-label="Centro de excepciones">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div><h3 className="font-semibold text-sm">Qué requiere tu atención</h3><p className="text-xs text-ink-500">Revisá las excepciones antes del cierre. Guardar no significa aprobar.</p></div>
+                <span className={excepciones.controlOk ? "badge badge-ok" : "badge badge-warn"}>{excepciones.controlOk ? "Control de saldos consistente" : "Control de saldos por revisar"}</span>
+              </div>
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+                {[
+                  {label:"Pendientes sin causa",n:excepciones.sinCausa,action:()=>setTab("clasificacion")},
+                  {label:"Tipos sin regla",n:excepciones.sinRegla,action:()=>{setTab("movimientos");setTabMovs("no_clas")}},
+                  {label:"Agrupaciones por revisar",n:excepciones.agrupaciones,action:()=>setTab("sugerencias")},
+                  {label:"Diferencias reales (filas)",n:excepciones.diferenciasReales,action:()=>{setTab("movimientos");setTabMovs("dif_real")}},
+                  {label:"Diferencias de valoración (filas)",n:excepciones.diferenciasValoracion,action:()=>{setTab("movimientos");setTabMovs("dif_cambio")}},
+                  {label:"Ajustes inválidos",n:excepciones.ajustesInvalidos,action:()=>setTab("ajustes")},
+                ].map(item=><button type="button" key={item.label} onClick={item.action} disabled={item.n===0} className="text-left border border-ink-200 rounded-md p-3 hover:bg-ink-50 disabled:opacity-60">
+                  <div className="text-lg font-semibold num">{item.n}</div><div className="text-xs text-ink-600">{item.label}</div>
+                </button>)}
+              </div>
+              <div className="flex flex-wrap gap-4 text-xs">
+                <span>Diferencia sin explicar ARS: <strong>{papel.diferencia_sin_explicar_ars.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})}</strong></span>
+                <span>USD: <strong>{papel.diferencia_sin_explicar_usd.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})}</strong></span>
+                <button type="button" className="underline" onClick={()=>setTab("papel")}>Ver papel de trabajo</button>
+              </div>
+            </div>
+          )}
           <div className="flex gap-1 border-b border-ink-200 overflow-x-auto">
             <Tab active={tab === "papel"} onClick={() => setTab("papel")}>Presentación</Tab>
             {(resultado.sugerencias_agrupadas?.length ?? 0) > 0 && (

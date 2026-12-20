@@ -11,7 +11,7 @@ export type UsuarioSesion = {
 }
 
 export async function getUsuarioSesion(): Promise<UsuarioSesion | null> {
-  const supabase = createClient()
+  const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return null
 

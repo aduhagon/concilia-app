@@ -16,11 +16,11 @@ CREATE POLICY usuarios_update ON public.usuarios FOR UPDATE TO authenticated USI
 CREATE POLICY audit_log_insert ON public.audit_log FOR INSERT TO authenticated WITH CHECK(grupo_id=public.get_mi_grupo_id());
 \ir identity-hardening.sql
 CREATE FUNCTION public.d002_completar_primer_login(p_actor uuid) RETURNS void
-LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $
+LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 BEGIN
  UPDATE public.usuarios SET primer_login=false,updated_at=now() WHERE id=p_actor AND activo IS TRUE;
  IF NOT FOUND THEN RAISE EXCEPTION 'Actor denied' USING ERRCODE='42501'; END IF;
-END $;
+END $$;
 REVOKE ALL ON FUNCTION public.d002_completar_primer_login(uuid) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.d002_completar_primer_login(uuid) TO service_role;
 

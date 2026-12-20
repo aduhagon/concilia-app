@@ -89,6 +89,13 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -d d002_schema_integration -f tests/d002/migration-rehearsal.sql
           psql -X -v ON_ERROR_STOP=1 -c 'ALTER DATABASE d002_schema_integration RENAME TO d002_rehearsal'
           psql -X -v ON_ERROR_STOP=1 -c 'ALTER DATABASE d002_schema_saved RENAME TO d002_schema_integration'
+      - name: Rehearse postcommit containment without discarding new records
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'ALTER DATABASE d002_schema_integration RENAME TO d002_schema_saved'
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE d002_schema_integration'
+          psql -X -v ON_ERROR_STOP=1 -d d002_schema_integration -f tests/d002/postcommit-rehearsal.sql
+          psql -X -v ON_ERROR_STOP=1 -c 'ALTER DATABASE d002_schema_integration RENAME TO d002_postcommit'
+          psql -X -v ON_ERROR_STOP=1 -c 'ALTER DATABASE d002_schema_saved RENAME TO d002_schema_integration'
       - name: Restore synthetic reconciliation backup into separate database
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}

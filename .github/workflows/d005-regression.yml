@@ -122,6 +122,7 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE d005_period_test'
           psql -X -v ON_ERROR_STOP=1 -d d005_period_test -f tests/d005/period-fixture.sql
+          bash tests/d005/period-concurrency.sh
   application:
     if: github.ref == 'refs/heads/draft/concilia-d005-mvp'
     runs-on: ubuntu-latest

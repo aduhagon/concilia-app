@@ -5,6 +5,7 @@ export const dynamic = "force-dynamic"
 import { useEffect, useState, useRef } from "react"
 import { currentSignature, transitionPermissions } from "@/lib/d002-transition-ui"
 import { controlGuardado, siguienteAccion, esExcepcion, importeInformado } from "@/lib/d004-revision"
+import { leerPaginas } from "@/lib/d004-paginacion"
 import { useParams } from "next/navigation"
 import Link from "next/link"
 import { supabase } from "@/lib/supabase-client"
@@ -133,11 +134,10 @@ export default function DetalleConciliacionPage() {
         .eq("id", params.id)
         .single()
 
-      const { data: movs, error: errorMovs } = await supabase
-        .from("movimientos")
-        .select("*")
-        .eq("conciliacion_id", params.id)
-        .order("fecha")
+      const lectura = await leerPaginas<MovGuardado>(async (desde,hasta)=>{
+        const {data,error,count}=await supabase.from("movimientos").select("*",{count:"exact"}).eq("conciliacion_id",params.id).order("id",{ascending:true}).range(desde,hasta)
+        return {data:data as MovGuardado[]|null,error,count}
+      })
 
       // Cargar claves del período anterior para detectar arrastres
       const concActual = cab as any
@@ -238,8 +238,8 @@ export default function DetalleConciliacionPage() {
       }
 
       setC(cab as unknown as Conciliacion)
-      setMovimientosGuardados((movs ?? []) as unknown as MovGuardado[])
-      setLecturaCompleta(!errorMovs && Array.isArray(movs) && movs.length < 1000)
+      setMovimientosGuardados(lectura.rows)
+      setLecturaCompleta(lectura.complete)
       setHistorial((hist ?? []) as unknown as HistorialItem[])
       setClavesAnteriores(clavesAnteriores)
 
@@ -712,13 +712,13 @@ export default function DetalleConciliacionPage() {
   const estadoCfg = ESTADO_CONFIG[c.estado] ?? { label: c.estado, color: "bg-ink-100 text-ink-500" }
 
   return (
-    <div className="px-6 py-6 space-y-6 max-w-5xl mx-auto">
+    <div className="px-3 sm:px-6 py-4 sm:py-6 space-y-6 max-w-5xl mx-auto min-w-0">
       {/* Header */}
       <div>
         <Link href="/conciliaciones" className="text-2xs uppercase tracking-[0.2em] text-ink-500 hover:text-accent inline-flex items-center gap-1">
           <ArrowLeft size={11} /> Historial
         </Link>
-        <div className="flex items-baseline justify-between mt-2">
+        <div className="flex flex-wrap items-baseline justify-between gap-3 mt-2">
           <h1 className="h-page">
             {c.contrapartes?.nombre}
             {c.periodo_label && <span className="text-ink-500 text-2xl ml-2">· {c.periodo_label}</span>}
@@ -831,7 +831,7 @@ export default function DetalleConciliacionPage() {
                   <div className="num">{totalArs.toLocaleString("es-AR", { minimumFractionDigits: 2 })} ARS</div>
                 </div>
               </summary>
-              <table className="w-full text-2xs border-t border-ink-200">
+              <div className="overflow-x-auto"><table className="w-full text-2xs border-t border-ink-200 min-w-[560px]">
                 <thead className="bg-ink-50">
                   <tr>
                     <th className="text-left px-2 py-1">Origen</th>
@@ -883,7 +883,7 @@ export default function DetalleConciliacionPage() {
                     <tr><td colSpan={6} className="px-2 py-1 text-center text-ink-400">+ {items.length - 100} más</td></tr>
                   )}
                 </tbody>
-              </table>
+              </table></div>
             </details>
           )
         })}
@@ -900,7 +900,7 @@ export default function DetalleConciliacionPage() {
                 <div className="num">{c.ajustes_manuales.reduce((acc, a) => acc + (a.importe_ars || 0), 0).toLocaleString("es-AR", { minimumFractionDigits: 2 })} ARS</div>
               </div>
             </summary>
-            <table className="w-full text-2xs border-t border-ink-200">
+            <div className="overflow-x-auto"><table className="w-full text-2xs border-t border-ink-200 min-w-[560px]">
               <thead className="bg-ink-50">
                 <tr>
                   <th className="text-left px-2 py-1">Fecha</th>
@@ -921,7 +921,7 @@ export default function DetalleConciliacionPage() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></div>
           </details>
         )}
 
@@ -1099,7 +1099,7 @@ export default function DetalleConciliacionPage() {
           </div>
         )}
 
-        <div className="flex items-center gap-3 pt-2 border-t border-ink-200">
+        <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-ink-200">
           {puedeOperativoCerrar && (
             <button
               onClick={() => setMostrarModalCierre(true)}

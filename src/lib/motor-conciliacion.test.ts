@@ -156,7 +156,7 @@ describe("Motor — match por clave (nivel 1)", () => {
     expect(c1.diferencia_ars).toBeCloseTo(-10, 2)
   })
 
-  it("no hace match doble — el segundo movimiento queda pendiente", () => {
+  it("no hace match arbitrario — duplicados indistinguibles quedan pendientes", () => {
     const movs: MovimientoNorm[] = [
       movClave({ id_unico: "c1", origen: "compania",    tipo_original: "FAC", importe_ars: 100000, comprobante: "0001-0001" }),
       movClave({ id_unico: "c2", origen: "compania",    tipo_original: "FAC", importe_ars: 100000, comprobante: "0001-0001" }),
@@ -165,9 +165,9 @@ describe("Motor — match por clave (nivel 1)", () => {
     const r = conciliar(movs, plantilla())
     const conciliados = r.movimientos.filter(m => m.estado === "conciliado")
     const pendientes  = r.movimientos.filter(m => m.estado === "pendiente")
-    // Solo un match posible: una factura de compania con x1, la otra pendiente
-    expect(conciliados.length).toBe(2) // par conciliado
-    expect(pendientes.length).toBe(1)  // uno sin par
+    // D003: no se selecciona un duplicado por orden de entrada.
+    expect(conciliados.length).toBe(0)
+    expect(pendientes.length).toBe(3)
   })
 
   it("clave vacia no matchea (movimiento sin comprobante en raw)", () => {
@@ -434,5 +434,28 @@ describe("Motor — resumen de conciliación", () => {
     const r = conciliar([], plantilla())
     expect(r.movimientos.length).toBe(0)
     expect(r.sugerencias_agrupadas.length).toBe(0)
+  })
+})
+
+describe("D003 — seguridad de coincidencias individuales",()=>{
+  const pago=(id:string,origen:"compania"|"contraparte",importe_ars:number,extra:Partial<MovimientoNorm>={})=>mov({id_unico:id,origen,tipo_original:"PAGO",importe_ars,...extra})
+  it("no cruza monedas explícitas",()=>{
+    expect(conciliar([pago("a","compania",100),pago("b","contraparte",100,{moneda:"USD",importe_usd:100})],plantilla()).decisiones).toHaveLength(0)
+  })
+  it("no equipara signos opuestos",()=>{
+    expect(conciliar([pago("a","compania",100),pago("b","contraparte",-100)],plantilla()).decisiones).toHaveLength(0)
+  })
+  it("no ignora USD discrepante con ARS igual",()=>{
+    expect(conciliar([pago("a","compania",100,{importe_usd:10}),pago("b","contraparte",100,{importe_usd:20})],plantilla()).decisiones).toHaveLength(0)
+  })
+  it("no selecciona por orden cuando hay empate de fecha",()=>{
+    expect(conciliar([pago("a","compania",100),pago("b","contraparte",100),pago("c","contraparte",100)],plantilla()).decisiones).toHaveLength(0)
+  })
+  it("elige el único duplicado de clave con importe correcto sin depender del orden",()=>{
+    const rows=[movClave({id_unico:"a",origen:"compania",tipo_original:"FAC",importe_ars:100,comprobante:"F1"}),movClave({id_unico:"b",origen:"contraparte",tipo_original:"FC",importe_ars:200,comprobante:"F1"}),movClave({id_unico:"c",origen:"contraparte",tipo_original:"FC",importe_ars:100,comprobante:"F1"})]
+    for(const input of [rows,[...rows].reverse()])expect(conciliar(input,plantilla()).decisiones[0]?.mov_contraparte_id_unico).toBe("c")
+  })
+  it("no acepta fecha inválida",()=>{
+    expect(conciliar([pago("a","compania",100,{fecha:new Date(NaN)}),pago("b","contraparte",100)],plantilla()).decisiones).toHaveLength(0)
   })
 })

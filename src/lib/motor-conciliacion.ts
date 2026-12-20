@@ -152,132 +152,64 @@ function encontrarReglaPorId(p: PlantillaProveedor, id: string | null): ReglaTip
   return p.reglas_tipos.find((r) => r.id === id) ?? null
 }
 
-function matchPorClave(
-  compania: MovimientoResultado[],
-  contraparte: MovimientoResultado[],
-  tolerancia: number,
-  monedaSeparada: boolean,
-  decisiones: DecisionMotor[]
-) {
-  const indiceCont = new Map<string, MovimientoResultado[]>()
-  for (const c of contraparte) {
-    if (!c.clave_calculada) continue
-    const key = c.clave_calculada
-    if (!indiceCont.has(key)) indiceCont.set(key, [])
-    indiceCont.get(key)!.push(c)
+// Amounts are signed after mapping/inversion. Never use absolute values to
+// disguise opposing accounting entries. Unknown currency is not evidence of USD.
+function compatibles(a: MovimientoResultado,b: MovimientoResultado): boolean {
+  if (![a.importe_ars,a.importe_usd,b.importe_ars,b.importe_usd].every(Number.isFinite)) return false
+  if (a.moneda && b.moneda && a.moneda!==b.moneda) return false
+  const usdA=a.moneda==="USD" || a.importe_usd!==0
+  const usdB=b.moneda==="USD" || b.importe_usd!==0
+  if (usdA!==usdB) return false
+  if ((a.moneda==="USD" && !a.importe_usd) || (b.moneda==="USD" && !b.importe_usd)) return false
+  return !([ [a.importe_ars,b.importe_ars],[a.importe_usd,b.importe_usd] ].some(([x,y])=>x!==0 && y!==0 && Math.sign(x)!==Math.sign(y)))
+}
+function importesExactos(a: MovimientoResultado,b: MovimientoResultado,tol:number): boolean {
+  return compatibles(a,b) && Math.abs(a.importe_ars-b.importe_ars)<=tol && Math.abs(a.importe_usd-b.importe_usd)<=0.01
+}
+function registrarPar(cmp:MovimientoResultado,cont:MovimientoResultado,estado:EstadoConciliacion,nivel:number,criterio:string,score:number,decisiones:DecisionMotor[],evaluados:number) {
+  cmp.match_id=cont.id_unico;cont.match_id=cmp.id_unico
+  cmp.estado=estado;cont.estado=estado
+  cmp.diferencia_ars=cont.diferencia_ars=Math.abs(cmp.importe_ars)-Math.abs(cont.importe_ars)
+  cmp.diferencia_usd=cont.diferencia_usd=Math.abs(cmp.importe_usd)-Math.abs(cont.importe_usd)
+  decisiones.push({mov_compania_id_unico:cmp.id_unico,mov_contraparte_id_unico:cont.id_unico,nivel_match:nivel,criterio,score_confianza:score,clave_compania:cmp.clave_calculada??undefined,clave_contraparte:cont.clave_calculada??undefined,candidatos_evaluados:evaluados})
+}
+function matchPorClave(compania:MovimientoResultado[],contraparte:MovimientoResultado[],tolerancia:number,monedaSeparada:boolean,decisiones:DecisionMotor[]) {
+  const index=(rows:MovimientoResultado[])=>{
+    const result=new Map<string,MovimientoResultado[]>()
+    for(const r of rows) if(r.clave_calculada){const list=result.get(r.clave_calculada)??[];list.push(r);result.set(r.clave_calculada,list)}
+    return result
   }
-
-  for (const cmp of compania) {
-    if (!cmp.clave_calculada) continue
-    const candidatos = indiceCont.get(cmp.clave_calculada) ?? []
-    const descartados: { id: string; motivo: string }[] = []
-
-    const cont = candidatos.find((x) => {
-      if (x.match_id !== null) {
-        descartados.push({ id: x.id_unico, motivo: "ya_matcheado" })
-        return false
-      }
-      return true
-    })
-
-    if (!cont) continue
-
-    cmp.match_id = cont.id_unico
-    cont.match_id = cmp.id_unico
-
-    const { estado, dif_ars, dif_usd } = compararImportes(cmp, cont, tolerancia, monedaSeparada)
-    cmp.estado = estado
-    cont.estado = estado
-    cmp.diferencia_ars = dif_ars
-    cmp.diferencia_usd = dif_usd
-    cont.diferencia_ars = dif_ars
-    cont.diferencia_usd = dif_usd
-
-    const nivel = estado === "conciliado" ? 1 : 2
-    const score = estado === "conciliado" ? 100 :
-      estado === "conciliado_dif_ars" ? 85 : 60
-
-    decisiones.push({
-      mov_compania_id_unico: cmp.id_unico,
-      mov_contraparte_id_unico: cont.id_unico,
-      nivel_match: nivel,
-      criterio: "clave",
-      score_confianza: score,
-      clave_compania: cmp.clave_calculada ?? undefined,
-      clave_contraparte: cont.clave_calculada ?? undefined,
-      candidatos_evaluados: candidatos.length,
-      candidatos_descartados: descartados.length > 0 ? descartados : undefined,
-    })
+  const left=index(compania),right=index(contraparte)
+  for(const [key,ls] of left){
+    const rs=right.get(key)??[]
+    const candidates=(a:MovimientoResultado,others:MovimientoResultado[])=>others.filter(b=>compatibles(a,b))
+    for(const a of ls){
+      const possible=candidates(a,rs)
+      const exact=possible.filter(b=>importesExactos(a,b,tolerancia))
+      const choices=exact.length?exact:ls.length===1&&rs.length===1?possible:[]
+      if(choices.length!==1)continue
+      const b=choices[0]
+      const reverse=candidates(b,ls)
+      const reverseExact=reverse.filter(x=>importesExactos(x,b,tolerancia))
+      const reverseChoices=reverseExact.length?reverseExact:ls.length===1&&rs.length===1?reverse:[]
+      if(reverseChoices.length!==1||reverseChoices[0]!==a||a.match_id||b.match_id)continue
+      const {estado}=compararImportes(a,b,tolerancia,monedaSeparada)
+      registrarPar(a,b,estado,estado==="conciliado"?1:2,"clave",estado==="conciliado"?100:estado==="conciliado_dif_ars"?85:60,decisiones,possible.length)
+    }
   }
 }
-
-function matchPorImporteFecha(
-  compania: MovimientoResultado[],
-  contraparte: MovimientoResultado[],
-  ventanaDias: number,
-  tolerancia: number,
-  decisiones: DecisionMotor[]
-) {
-  const usados = new Set<string>()
-
-  for (const cmp of compania) {
-    let mejor: { c: MovimientoResultado; distancia: number } | null = null
-    const descartados: { id: string; motivo: string }[] = []
-    let evaluados = 0
-
-    for (const cont of contraparte) {
-      if (cont.match_id !== null) {
-        descartados.push({ id: cont.id_unico, motivo: "ya_matcheado" })
-        continue
-      }
-      if (usados.has(cont.id_unico)) {
-        descartados.push({ id: cont.id_unico, motivo: "reservado" })
-        continue
-      }
-
-      evaluados++
-
-      const importeCmp = Math.abs(cmp.importe_ars) || Math.abs(cmp.importe_usd)
-      const importeCont = Math.abs(cont.importe_ars) || Math.abs(cont.importe_usd)
-      if (Math.abs(importeCmp - importeCont) > tolerancia) {
-        descartados.push({ id: cont.id_unico, motivo: `dif_importe:${Math.abs(importeCmp - importeCont).toFixed(2)}` })
-        continue
-      }
-
-      if (!cmp.fecha || !cont.fecha) {
-        descartados.push({ id: cont.id_unico, motivo: "sin_fecha" })
-        continue
-      }
-      const distancia = Math.abs(
-        (cmp.fecha.getTime() - cont.fecha.getTime()) / (1000 * 60 * 60 * 24)
-      )
-      if (distancia > ventanaDias) {
-        descartados.push({ id: cont.id_unico, motivo: `fuera_ventana:${distancia.toFixed(0)}d` })
-        continue
-      }
-
-      if (!mejor || distancia < mejor.distancia) {
-        mejor = { c: cont, distancia }
-      }
-    }
-
-    if (mejor) {
-      usados.add(mejor.c.id_unico)
-      cmp.match_id = mejor.c.id_unico
-      mejor.c.match_id = cmp.id_unico
-      cmp.estado = "conciliado"
-      mejor.c.estado = "conciliado"
-
-      decisiones.push({
-        mov_compania_id_unico: cmp.id_unico,
-        mov_contraparte_id_unico: mejor.c.id_unico,
-        nivel_match: 3,
-        criterio: "importe_fecha",
-        score_confianza: Math.max(50, 90 - mejor.distancia * 5),
-        candidatos_evaluados: evaluados,
-        candidatos_descartados: descartados.length > 0 ? descartados.slice(0, 10) : undefined,
-      })
-    }
+function matchPorImporteFecha(compania:MovimientoResultado[],contraparte:MovimientoResultado[],ventanaDias:number,tolerancia:number,decisiones:DecisionMotor[]) {
+  const distance=(a:MovimientoResultado,b:MovimientoResultado)=>a.fecha&&b.fecha?Math.abs(a.fecha.getTime()-b.fecha.getTime())/86400000:Infinity
+  const nearest=(a:MovimientoResultado,others:MovimientoResultado[])=>{
+    const eligible=others.filter(b=>importesExactos(a,b,tolerancia)&&Number.isFinite(distance(a,b))&&distance(a,b)<=ventanaDias)
+    const best=Math.min(...eligible.map(b=>distance(a,b)))
+    const ties=eligible.filter(b=>distance(a,b)===best)
+    return {one:ties.length===1?ties[0]:null,count:eligible.length,dist:best}
+  }
+  for(const a of compania){
+    const {one:b,count,dist}=nearest(a,contraparte)
+    if(!b||nearest(b,compania).one!==a||a.match_id||b.match_id)continue
+    registrarPar(a,b,"conciliado",3,"importe_fecha",Math.max(50,90-dist*5),decisiones,count)
   }
 }
 
@@ -448,7 +380,7 @@ function compararImportes(
     return { estado: "conciliado_dif_real", dif_ars, dif_usd }
   }
 
-  if (arsOk) return { estado: "conciliado", dif_ars, dif_usd }
+  if (arsOk && Math.abs(dif_usd) <= 0.01) return { estado: "conciliado", dif_ars, dif_usd }
   return { estado: "conciliado_dif_real", dif_ars, dif_usd }
 }
 

@@ -73,6 +73,15 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE d002_schema_integration'
           psql -X -v ON_ERROR_STOP=1 -d d002_schema_integration -f tests/d002/schema-integration.sql
+      - name: Test direct grants, claims escalation and trusted onboarding
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE d002_access'
+          # browser-seed explicitly requires this database name; run in fresh cluster database after renaming existing integration DB.
+          psql -X -v ON_ERROR_STOP=1 -c 'ALTER DATABASE d002_schema_integration RENAME TO d002_schema_saved'
+          psql -X -v ON_ERROR_STOP=1 -c 'ALTER DATABASE d002_access RENAME TO d002_schema_integration'
+          psql -X -v ON_ERROR_STOP=1 -d d002_schema_integration -f tests/d002/access-fixture.sql
+          psql -X -v ON_ERROR_STOP=1 -c 'ALTER DATABASE d002_schema_integration RENAME TO d002_access'
+          psql -X -v ON_ERROR_STOP=1 -c 'ALTER DATABASE d002_schema_saved RENAME TO d002_schema_integration'
       - name: Restore synthetic reconciliation backup into separate database
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}

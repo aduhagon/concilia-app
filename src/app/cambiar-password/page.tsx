@@ -62,17 +62,16 @@ export default function CambiarPasswordPage() {
 
     setCargando(true)
     try {
-      const { error: authError } = await supabase.auth.updateUser({ password: nueva })
-      if (authError) { setError(authError.message); return }
-
-      // Marcar primer_login = false si aplica
-      const { data: { user } } = await supabase.auth.getUser()
-      if (user) {
-        await supabase
-          .from("usuarios")
-          .update({ primer_login: false, updated_at: new Date().toISOString() })
-          .eq("id", user.id)
-      }
+      const { data: { session } } = await supabase.auth.getSession()
+      if (!session) { setError("Sesión inválida. Volvé a iniciar sesión."); return }
+      const response = await fetch("/api/usuarios/password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + session.access_token },
+        body: JSON.stringify({ password: nueva }),
+      })
+      const result = await response.json()
+      if (!response.ok) { setError(result.error || "No se pudo completar el cambio"); return }
+      await supabase.auth.refreshSession()
 
       setOk(true)
       setTimeout(() => { router.push("/"); router.refresh() }, 1800)

@@ -162,6 +162,21 @@ DO $test$ BEGIN
  RAISE EXCEPTION 'Forged group accepted';
  EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
 END $test$;
+DO $test$ BEGIN
+ UPDATE public.movimientos SET importe_ars=-60 WHERE id='80000000-0000-0000-0000-000000000001';
+ BEGIN
+ INSERT INTO public.matches_agrupados(conciliacion_id,tipo,movs_lado_n,mov_lado_1,total_lado_n_ars,total_lado_n_usd,importe_lado_1_ars,importe_lado_1_usd,diferencia_ars,diferencia_usd,estado)
+VALUES ('70000000-0000-0000-0000-000000000096','N_a_1',ARRAY['80000000-0000-0000-0000-000000000001','80000000-0000-0000-0000-000000000002']::uuid[],'80000000-0000-0000-0000-000000000003',100,10,100,10,0,0,'aceptado');
+ RAISE EXCEPTION 'Opposite-sign group accepted';
+ EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+ UPDATE public.movimientos SET importe_ars=60,moneda='USD' WHERE id='80000000-0000-0000-0000-000000000001';
+ BEGIN
+ INSERT INTO public.matches_agrupados(conciliacion_id,tipo,movs_lado_n,mov_lado_1,total_lado_n_ars,total_lado_n_usd,importe_lado_1_ars,importe_lado_1_usd,diferencia_ars,diferencia_usd,estado)
+VALUES ('70000000-0000-0000-0000-000000000096','N_a_1',ARRAY['80000000-0000-0000-0000-000000000001','80000000-0000-0000-0000-000000000002']::uuid[],'80000000-0000-0000-0000-000000000003',100,10,100,10,0,0,'aceptado');
+ RAISE EXCEPTION 'Cross-currency group accepted';
+ EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+ UPDATE public.movimientos SET moneda='ARS' WHERE id='80000000-0000-0000-0000-000000000001';
+END $test$;
 INSERT INTO public.matches_agrupados(conciliacion_id,tipo,movs_lado_n,mov_lado_1,total_lado_n_ars,total_lado_n_usd,importe_lado_1_ars,importe_lado_1_usd,diferencia_ars,diferencia_usd,estado)
 VALUES ('70000000-0000-0000-0000-000000000096','N_a_1',ARRAY['80000000-0000-0000-0000-000000000001','80000000-0000-0000-0000-000000000002']::uuid[],'80000000-0000-0000-0000-000000000003',100,10,100,10,0,0,'aceptado');
 DO $test$ BEGIN

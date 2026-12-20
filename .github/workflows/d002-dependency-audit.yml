@@ -1,0 +1,27 @@
+name: D002 dependency inventory
+on:
+  push:
+    branches: [draft/concilia-d002-seguridad]
+    paths: ['package.json', 'package-lock.json', '.github/workflows/d002-dependency-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/draft/concilia-d002-seguridad'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Record runtime and locked versions
+        run: |
+          node --version
+          npm --version
+          npm ls --package-lock-only --depth=0
+      - name: Audit production dependency tree
+        run: npm audit --omit=dev --json
+      - name: Audit complete dependency tree
+        if: always()
+        run: npm audit --json

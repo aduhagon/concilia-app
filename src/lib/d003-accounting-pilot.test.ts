@@ -24,10 +24,10 @@ async function xlsx(rows:Row[],name:string){
  const bytes=XLSX.write(wb,{bookType:"xlsx",type:"array"}) as ArrayBuffer
  return leerExcel(new File([bytes],name))
 }
-async function ejecutar(a:Row[],b:Row[]){
+async function ejecutar(a:Row[],b:Row[],config:PlantillaProveedor=plantilla){
  const [left,right]=await Promise.all([xlsx(a,"company.xlsx"),xlsx(b,"supplier.xlsx")])
- const movs=[...normalizarCompania(left.filas,plantilla.mapeo_compania),...normalizarContraparte(right.filas,plantilla.mapeo_contraparte)]
- const r=conciliar(movs,plantilla)
+ const movs=[...normalizarCompania(left.filas,config.mapeo_compania),...normalizarContraparte(right.filas,config.mapeo_contraparte)]
+ const r=conciliar(movs,config)
  expect(r.movimientos).toHaveLength(a.length+b.length)
  expect(new Set(r.movimientos.map(m=>m.id_unico)).size).toBe(a.length+b.length)
  const used=r.decisiones.flatMap(d=>[d.mov_compania_id_unico,d.mov_contraparte_id_unico])
@@ -60,5 +60,29 @@ describe("D003 reproducible accounting workbook pilot",()=>{
  it("does not match a payment with an impossible date",async()=>{
   const r=await ejecutar([row("A",100,"PAGO","31/02/2026")],[row("B",100,"PAGO")])
   expect(r.decisiones).toHaveLength(0)
+ })
+})
+
+describe("D003 bilateral currency workbook evidence",()=>{
+ const config:PlantillaProveedor={...plantilla,mapeo_contraparte:{...plantilla.mapeo_contraparte,importe_usd:"usd"}}
+ const invoice=(ref:string,ars:number,usd:number):Row=>({...row(ref,ars,"FAC","2026-12-10","USD"),usd})
+ it("separates equal USD with different local valuation from actual USD discrepancy",async()=>{
+   const a=[invoice("EXACT",100000,100),invoice("FX",100000,100),invoice("REAL",100000,100),invoice("NEG",-100000,-100)]
+   const b=[invoice("EXACT",100000,100),invoice("FX",105000,100),invoice("REAL",100000,120),invoice("NEG",-105000,-100)]
+   const r=await ejecutar(a,b,config)
+   const byId=(id:string)=>r.movimientos.find(m=>m.id_unico===id)!
+   expect(byId("cmp_0")).toMatchObject({estado:"conciliado",diferencia_ars:0,diferencia_usd:0})
+   expect(byId("cmp_1")).toMatchObject({estado:"conciliado_dif_ars",diferencia_ars:-5000,diferencia_usd:0})
+   expect(byId("cmp_2")).toMatchObject({estado:"conciliado_dif_real",diferencia_ars:0,diferencia_usd:-20})
+   expect(byId("cmp_3")).toMatchObject({estado:"conciliado_dif_ars",diferencia_ars:5000,diferencia_usd:0})
+   expect(r.decisiones).toHaveLength(4)
+ })
+ it("does not infer an exchange rate for a single USD amount",async()=>{
+   const r=await ejecutar([invoice("USD",0,100)],[row("USD",100,"FAC","2026-12-10","USD")])
+   expect(r.movimientos.find(m=>m.id_unico==="cont_0")).toMatchObject({importe_ars:0,importe_usd:100,estado:"conciliado"})
+ })
+ it("does not classify explicit ARS versus USD as exact even if magnitudes coincide",async()=>{
+   const r=await ejecutar([row("MIX",100)],[row("MIX",100,"FAC","2026-12-10","USD")])
+   expect(r.decisiones).toHaveLength(0)
  })
 })

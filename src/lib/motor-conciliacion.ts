@@ -169,8 +169,8 @@ function importesExactos(a: MovimientoResultado,b: MovimientoResultado,tol:numbe
 function registrarPar(cmp:MovimientoResultado,cont:MovimientoResultado,estado:EstadoConciliacion,nivel:number,criterio:string,score:number,decisiones:DecisionMotor[],evaluados:number) {
   cmp.match_id=cont.id_unico;cont.match_id=cmp.id_unico
   cmp.estado=estado;cont.estado=estado
-  cmp.diferencia_ars=cont.diferencia_ars=Math.abs(cmp.importe_ars)-Math.abs(cont.importe_ars)
-  cmp.diferencia_usd=cont.diferencia_usd=Math.abs(cmp.importe_usd)-Math.abs(cont.importe_usd)
+  cmp.diferencia_ars=cont.diferencia_ars=cmp.importe_ars-cont.importe_ars
+  cmp.diferencia_usd=cont.diferencia_usd=cmp.importe_usd-cont.importe_usd
   decisiones.push({mov_compania_id_unico:cmp.id_unico,mov_contraparte_id_unico:cont.id_unico,nivel_match:nivel,criterio,score_confianza:score,clave_compania:cmp.clave_calculada??undefined,clave_contraparte:cont.clave_calculada??undefined,candidatos_evaluados:evaluados})
 }
 function matchPorClave(compania:MovimientoResultado[],contraparte:MovimientoResultado[],tolerancia:number,monedaSeparada:boolean,decisiones:DecisionMotor[]) {

@@ -115,8 +115,11 @@ export function conciliar(
     // También usa el override aquí
     const tolerancia = regla.tolerancia_importe_override ?? plantillaOrdenada.config.tolerancia_importe
 
-    buscarAgrupados(pendCompania, pendContraparte, ventana, tolerancia, "compania", regla.id, sugerencias)
-    buscarAgrupados(pendContraparte, pendCompania, ventana, tolerancia, "contraparte", regla.id, sugerencias)
+    const candidatas: SugerenciaAgrupada[] = []
+    const completaN = buscarAgrupados(pendCompania, pendContraparte, ventana, tolerancia, "compania", regla.id, candidatas)
+    const completa1 = buscarAgrupados(pendContraparte, pendCompania, ventana, tolerancia, "contraparte", regla.id, candidatas)
+    // An incomplete search cannot establish global uniqueness in this rule.
+    if (completaN && completa1) sugerencias.push(...candidatas)
   }
 
   const resumen = construirResumen(resultados)
@@ -252,7 +255,7 @@ const MAX_GRUPOS_POR_REGLA = 30
 // Presupuesto de nodos por búsqueda combinatoria. Evita que el backtracking
 // se cuelgue en cuentas grandes cuando ningún subconjunto suma al objetivo
 // (la poda "suma > objetivo" no dispara y la búsqueda explota). Al agotarse,
-// se aborta y se devuelve el mejor resultado hallado (posiblemente ninguno).
+// se aborta y se descartan las sugerencias de la regla completa.
 const MAX_NODOS_COMBINACION = 20000
 
 function buscarAgrupados(
@@ -260,7 +263,8 @@ function buscarAgrupados(
   ventanaDias: number, tolerancia: number, origenN: "compania" | "contraparte",
   reglaId: string, sugerencias: SugerenciaAgrupada[]
 ) {
-  if (ladoN.length < 2 || ladoUno.length === 0 || ladoN.length > 25) return
+  if (ladoN.length < 2 || ladoUno.length === 0) return true
+  if (ladoN.length > 25) return false
   for (const uno of ladoUno) {
     if (!uno.fecha || !Number.isFinite(uno.fecha.getTime())) continue
     if (!Number.isFinite(uno.importe_ars) || !Number.isFinite(uno.importe_usd)) continue
@@ -273,7 +277,7 @@ function buscarAgrupados(
     const combos=buscarCombinaciones(candidatos,uno,tolerancia)
     // All feasible combinations are retained temporarily so global conflicts can
     // be removed symmetrically. An exhausted search is never treated as unique.
-    if (combos===null) continue
+    if (combos===null) return false
     for(const combo of combos){
       const totalArs=combo.reduce((a,m)=>a+Math.abs(m.importe_ars),0)
       const totalUsd=combo.reduce((a,m)=>a+Math.abs(m.importe_usd),0)
@@ -290,6 +294,7 @@ function buscarAgrupados(
       })
     }
   }
+  return true
 }
 function buscarCombinaciones(items:MovimientoResultado[],uno:MovimientoResultado,tol:number):MovimientoResultado[][]|null {
   const sorted=[...items].sort((a,b)=>a.id_unico.localeCompare(b.id_unico))

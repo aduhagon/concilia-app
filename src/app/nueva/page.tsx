@@ -16,6 +16,7 @@ import type {
 import { Upload, Play, Download, AlertCircle, CheckCircle2, FileSpreadsheet, Trash2, Save, Loader2 } from "lucide-react"
 import ProgresoEjecucion, { type EtapaProceso } from "@/components/ProgresoEjecucion"
 import TablaConFiltros from "@/components/TablaConFiltros"
+import { sameExecutionInputs, type ExecutionInputs } from "@/lib/d005-execution-inputs"
 import { resumirExcepciones } from "@/lib/d004-excepciones"
 import { validarArchivosImportacion } from "@/lib/d004-importacion"
 import DecisionesMotorView from "@/components/DecisionesMotorView"
@@ -56,7 +57,16 @@ export default function NuevaConciliacionPage() {
   const [plantilla, setPlantilla] = useState<PlantillaProveedor | null>(null)
   const [archivoCmp, setArchivoCmp] = useState<File | null>(null)
   const [archivoCont, setArchivoCont] = useState<File | null>(null)
-  const [resultado, setResultado] = useState<ResultadoConciliacionConLog | null>(null)
+  const [resultadoBruto, setResultado] = useState<ResultadoConciliacionConLog | null>(null)
+  const [executionInputs, setExecutionInputs] = useState<ExecutionInputs | null>(null)
+  const currentInputs: ExecutionInputs | null = archivoCmp && archivoCont && plantilla ? {
+    company:archivoCmp,counterparty:archivoCont,template:plantilla,account:cuentaProveedorId,party:contraparteId,period:periodoLabel,group:grupoId
+  } : null
+  const latestInputs=useRef(currentInputs)
+  latestInputs.current=currentInputs
+  const resultado=sameExecutionInputs(executionInputs,currentInputs)?resultadoBruto:null
+  const executionCounts=useRef({company:0,counterparty:0})
+  const runLock=useRef(false)
   const [etapa, setEtapa] = useState<EtapaProceso>("idle")
   const [filasCompania, setFilasCompania] = useState<number | undefined>(undefined)
   const [filasContraparte, setFilasContraparte] = useState<number | undefined>(undefined)
@@ -92,6 +102,8 @@ export default function NuevaConciliacionPage() {
   }, [])
 
   useEffect(() => {
+    let cancelled=false
+    setPlantilla(null)
     if (!contraparteId) {
       setPlantilla(null)
       setUltimaConc(null)
@@ -106,6 +118,7 @@ export default function NuevaConciliacionPage() {
       .eq("activo", true)
       .order("cuenta_interna")
       .then(({ data }) => {
+        if(cancelled)return
         setCuentasProveedor((data ?? []).map((c: any) => ({
           id: c.id,
           sociedad_nombre: c.sociedades?.nombre ?? "—",
@@ -116,6 +129,7 @@ export default function NuevaConciliacionPage() {
         else setCuentaProveedorId("")
       })
     supabase.from("plantillas_proveedor").select("*").eq("contraparte_id", contraparteId).maybeSingle().then(({ data }) => {
+      if(cancelled)return
       if (data) {
         setPlantilla({
           id: data.id,
@@ -129,6 +143,7 @@ export default function NuevaConciliacionPage() {
         })
       }
     })
+    return ()=>{cancelled=true}
   }, [contraparteId])
 
   useEffect(() => {
@@ -179,7 +194,10 @@ export default function NuevaConciliacionPage() {
   }, [resultado, saldos, ajustes, clasificacion])
 
   async function ejecutar() {
-    if (!plantilla || !archivoCmp || !archivoCont) return
+    if (!plantilla || !archivoCmp || !archivoCont || !currentInputs || runLock.current || saveLock.current || plantilla.contraparte_id!==contraparteId) return
+    const inputs=currentInputs
+    runLock.current=true
+    setExecutionInputs(null)
     setEtapa("leyendo_compania")
     setError(null)
     // A new execution must never retain the previous result or row-index classifications.
@@ -190,12 +208,12 @@ export default function NuevaConciliacionPage() {
     try {
       const cmpRaw = await leerExcel(archivoCmp)
       setFilasCompania(cmpRaw.filas.length)
-      ;(window as any).__cmpRawFilas = cmpRaw.filas.length
+
 
       setEtapa("leyendo_contraparte")
       const contRaw = await leerExcel(archivoCont)
       setFilasContraparte(contRaw.filas.length)
-      ;(window as any).__contRawFilas = contRaw.filas.length
+
 
       const problemas=validarArchivosImportacion(cmpRaw,contRaw,plantilla)
       if(problemas.length) throw new Error(problemas.join(" · "))
@@ -208,17 +226,20 @@ export default function NuevaConciliacionPage() {
       await new Promise(r => setTimeout(r, 0))
       const r = conciliar([...movsCmp, ...movsCont], plantilla)
 
+      if(!sameExecutionInputs(inputs,latestInputs.current)) throw new Error("Los datos de origen cambiaron. Volvé a ejecutar la conciliación.")
+      executionCounts.current={company:cmpRaw.filas.length,counterparty:contRaw.filas.length}
+      setExecutionInputs(inputs)
       setEtapa("listo")
       setResultado(r)
       setTab("papel")
     } catch (e) {
       setEtapa("error")
       setError(e instanceof Error ? e.message : "Error desconocido")
-    }
+    } finally {runLock.current=false}
   }
 
   async function guardar() {
-    if (!resultado || !papel || guardando || saveLock.current) return
+    if (!resultado || !papel || guardando || saveLock.current || runLock.current || !sameExecutionInputs(executionInputs,latestInputs.current)) return
     saveLock.current = true
     setGuardando(true)
     try {
@@ -238,8 +259,8 @@ export default function NuevaConciliacionPage() {
       const { data: { session }, error: sessionError } = await supabase.auth.getSession()
       if (sessionError || !session) throw new Error("Sesión vencida. Volvé a ingresar.")
       const [infoCmp, infoCont] = await Promise.all([
-        obtenerInfoArchivo(archivoCmp, (window as any).__cmpRawFilas ?? 0),
-        obtenerInfoArchivo(archivoCont, (window as any).__contRawFilas ?? 0),
+        obtenerInfoArchivo(archivoCmp, executionCounts.current.company),
+        obtenerInfoArchivo(archivoCont, executionCounts.current.counterparty),
       ])
       const id = saveRequestId.current ?? (saveRequestId.current = crypto.randomUUID())
       const sourceIds = { compania: crypto.randomUUID(), contraparte: crypto.randomUUID() }
@@ -282,6 +303,7 @@ export default function NuevaConciliacionPage() {
         candidatos_evaluados:d.candidatos_evaluados,candidatos_descartados:d.candidatos_descartados ?? null,
         }
       })
+      if(!sameExecutionInputs(executionInputs,latestInputs.current)) throw new Error("Los datos de origen cambiaron. Volvé a ejecutar la conciliación.")
       const response = await fetch("/api/conciliaciones/guardar", {
         method:"POST", redirect:"error", headers:{"Content-Type":"application/json",Authorization:`Bearer ${session.access_token}`},
         body:JSON.stringify({ id, header:{
@@ -434,7 +456,7 @@ export default function NuevaConciliacionPage() {
 
   const hayBorrador = !!(periodoLabel || saldos.final_compania_ars !== 0 || saldos.tc_cierre !== 0 || ajustes.length > 0 || Object.keys(clasificacion).length > 0)
 
-  const paso1Listo = !!(plantilla && !reglasFaltantes && !mapeoIncompleto && cuentaProveedorId)
+  const paso1Listo = !!(plantilla && plantilla.contraparte_id===contraparteId && !reglasFaltantes && !mapeoIncompleto && cuentaProveedorId)
   const paso2Listo = paso1Listo && !!(periodoLabel)
   const paso3Listo = paso2Listo && !!(archivoCmp && archivoCont)
   const pasoActivo = !paso1Listo ? 1 : !paso2Listo ? 2 : !paso3Listo ? 3 : resultado ? 4 : 3
@@ -646,6 +668,7 @@ export default function NuevaConciliacionPage() {
         </div>
       )}
 
+      {resultadoBruto && !resultado && <Aviso variant="warn">Los archivos o datos de origen cambiaron. Volvé a ejecutar antes de revisar, exportar o guardar.</Aviso>}
       {error && (
         <div className="card border-red-200 bg-red-50">
           <div className="flex items-start gap-2 text-error">

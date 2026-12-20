@@ -497,3 +497,15 @@ describe("D004 decision evidence",()=>{
   expect(r.decisiones[0].candidatos_descartados).toEqual([{id:"c",motivo:"importe_fuera_de_tolerancia"}])
  })
 })
+
+describe("D005 — incomplete group search fails closed",()=>{
+ const p=(id:string,origen:"compania"|"contraparte",importe_ars:number)=>mov({id_unico:id,origen,tipo_original:"PAGO",importe_ars})
+ it("suppresses reverse suggestions when the opposite search exceeds the row cap",()=>{
+  const rows=[p("target","compania",100),p("x1","contraparte",60),p("x2","contraparte",40),...Array.from({length:25},(_,i)=>p("extra"+i,"compania",1000+i*10))]
+  for(const input of [rows,[...rows].reverse()]) expect(conciliar(input,plantilla()).sugerencias_agrupadas).toHaveLength(0)
+ })
+ it("suppresses earlier candidate when a later search exhausts its node budget",()=>{
+  const rows=[p("small1","compania",60),p("small2","compania",40),...Array.from({length:23},(_,i)=>p("large"+i,"compania",1000+i*10)),p("a-small","contraparte",100),p("z-large","contraparte",100000)]
+  expect(conciliar(rows,plantilla()).sugerencias_agrupadas).toHaveLength(0)
+ })
+})

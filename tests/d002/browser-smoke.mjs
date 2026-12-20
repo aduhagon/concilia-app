@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs"
 // Run against the GitHub Actions disposable Postgres service and local Next build only.
 // Chromium loads the real pages, Supabase SDK and Next handlers. This narrowly scoped HTTP
 // adapter simulates Auth/PostgREST; privileged save and transition RPCs run the real SQL.
@@ -208,7 +209,7 @@ try {
     const book=XLSX.utils.book_new()
     const sheet=XLSX.utils.json_to_sheet([{fecha:"2026-12-10",tipo:i?"FC":"FAC",comprobante:"A-001",importe:100},{fecha:"2026-12-11",tipo:i?"FC":"FAC",comprobante:"A-002",importe:150}])
     XLSX.utils.book_append_sheet(book,sheet,"Synthetic")
-    XLSX.writeFile(book,paths[i])
+    writeFileSync(paths[i], XLSX.write(book,{bookType:'xlsx',type:'buffer'}))
   }
   const root=(await cdp("DOM.getDocument")).root.nodeId
   const inputs=(await cdp("DOM.querySelectorAll",{nodeId:root,selector:"input[type=file]"})).nodeIds

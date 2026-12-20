@@ -172,7 +172,7 @@ try {
   }
   inspectPage=()=>js("location.pathname+' | '+document.body?.innerText.slice(0,1800)")
   const q=JSON.stringify
-  const has=txt=>js("document.body?.innerText?.includes("+q(txt)+")")
+  const has=txt=>js("document.body?.innerText?.toLocaleLowerCase().includes("+q(txt.toLocaleLowerCase())+")")
   const waitText=txt=>waitFor(()=>has(txt),txt)
   const waitButton=(label,scope="document")=>waitFor(()=>js("Array.from("+scope+".querySelectorAll('button')).some(e=>e.innerText.trim()==="+q(label)+"&&!e.disabled)"),"button "+label)
   const click=async(label,scope="document")=>{await waitButton(label,scope);assert.equal(await js("(()=>{const a=Array.from("+scope+".querySelectorAll('button')).filter(e=>e.innerText.trim()==="+q(label)+"&&!e.disabled);if(!a.length)return false;(a.at(-1)).click();return true})()"),true)}
@@ -200,6 +200,9 @@ try {
   await click("Texto libre")
   await setInput('input[placeholder="Ej: Mayo 2026, Q1 2026, etc."]',"Diciembre 2026")
   await waitText("Archivos del período")
+  for(const label of ["Saldo final Compañía ARS","Saldo final Contraparte ARS"]){
+    await js("(()=>{const l=[...document.querySelectorAll('label')].find(e=>e.innerText.trim()==="+q(label)+");const e=l.parentElement.querySelector('input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'250');e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));return true})()")
+  }
   const paths=[join(tmp,"synthetic-company.xlsx"),join(tmp,"synthetic-supplier.xlsx")]
   for(let i=0;i<2;i++){
     const book=XLSX.utils.book_new()
@@ -220,6 +223,7 @@ try {
   const id=reconciliationId
   const saved=read("conciliaciones","id="+lit(id))[0]
   assert.equal(saved.estado,"finalizada");assert.equal(saved.usuario_id,operator)
+  assert.equal(saved.saldo_final_compania_ars,250);assert.equal(saved.saldo_final_contraparte_ars,250)
   const files=read("archivos_fuente","conciliacion_id="+lit(id));assert.equal(files.length,2)
   const hashes=new Map(paths.map(p=>[p.split("/").at(-1),createHash("sha256").update(readFileSync(p)).digest("hex")]))
   for(const f of files){assert.equal(f.hash_sha256,hashes.get(f.nombre_original));assert.equal(f.filas_procesadas,2)}

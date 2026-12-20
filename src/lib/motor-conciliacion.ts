@@ -119,7 +119,7 @@ export function conciliar(
   }
 
   const resumen = construirResumen(resultados)
-  return { movimientos: resultados, resumen, decisiones, sugerencias_agrupadas: sugerencias }
+  return { movimientos: resultados, resumen, decisiones, sugerencias_agrupadas: quitarAgrupacionesAmbiguas(sugerencias) }
 }
 
 function clasificar(m: MovimientoNorm, plantilla: PlantillaProveedor): MovimientoNorm {
@@ -226,122 +226,69 @@ const MAX_GRUPOS_POR_REGLA = 30
 const MAX_NODOS_COMBINACION = 20000
 
 function buscarAgrupados(
-  ladoN: MovimientoResultado[],
-  ladoUno: MovimientoResultado[],
-  ventanaDias: number,
-  tolerancia: number,
-  origenN: "compania" | "contraparte",
-  reglaId: string,
-  sugerencias: SugerenciaAgrupada[]
+  ladoN: MovimientoResultado[], ladoUno: MovimientoResultado[],
+  ventanaDias: number, tolerancia: number, origenN: "compania" | "contraparte",
+  reglaId: string, sugerencias: SugerenciaAgrupada[]
 ) {
-  if (ladoN.length < 2 || ladoUno.length === 0) return
-  if (ladoN.length > 25) return
-
-  const sugerenciasReglaPrevias = sugerencias.filter(s => s.regla_id === reglaId).length
-  const movsUsados = new Set<string>()
-  let sugerenciasGeneradas = 0
-
-  for (const movUno of ladoUno) {
-    if (sugerenciasGeneradas + sugerenciasReglaPrevias >= MAX_GRUPOS_POR_REGLA) break
-
-    const importeObjetivo = Math.abs(movUno.importe_ars) || Math.abs(movUno.importe_usd)
-    if (importeObjetivo < 0.01) continue
-
-    const candidatos = ladoN.filter(m => {
-      if (movsUsados.has(m.id_unico)) return false
-      const imp = Math.abs(m.importe_ars) || Math.abs(m.importe_usd)
-      if (imp >= importeObjetivo + tolerancia) return false
-      if (imp < 0.01) return false
-      if (movUno.fecha && m.fecha) {
-        const dias = Math.abs((movUno.fecha.getTime() - m.fecha.getTime()) / 86400000)
-        if (dias > ventanaDias * 3) return false
-      }
-      return true
-    })
-
-    if (candidatos.length < 2) continue
-
-    const combo = buscarCombinacionSuma(candidatos, importeObjetivo, tolerancia, MAX_TAMANO_GRUPO)
-    if (!combo || combo.length < 2) continue
-
-    const totalArs = combo.reduce((a, m) => a + Math.abs(m.importe_ars), 0)
-    const totalUsd = combo.reduce((a, m) => a + Math.abs(m.importe_usd), 0)
-    const importeUnoArs = Math.abs(movUno.importe_ars)
-    const importeUnoUsd = Math.abs(movUno.importe_usd)
-
-    sugerencias.push({
-      id_unico: `sugAgr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-      tipo: origenN === "compania" ? "N_a_1" : "1_a_N",
-      movs_lado_n: combo.map(m => m.id_unico),
-      mov_lado_1: movUno.id_unico,
-      origen_n: origenN,
-      origen_1: origenN === "compania" ? "contraparte" : "compania",
-      total_lado_n_ars: totalArs,
-      total_lado_n_usd: totalUsd,
-      importe_lado_1_ars: importeUnoArs,
-      importe_lado_1_usd: importeUnoUsd,
-      diferencia_ars: totalArs - importeUnoArs,
-      diferencia_usd: totalUsd - importeUnoUsd,
-      score_confianza: calcularScoreAgrupado(combo.length, totalArs, importeUnoArs, tolerancia),
-      regla_id: reglaId,
-    })
-
-    for (const m of combo) movsUsados.add(m.id_unico)
-    movsUsados.add(movUno.id_unico)
-    sugerenciasGeneradas++
+  if (ladoN.length < 2 || ladoUno.length === 0 || ladoN.length > 25) return
+  for (const uno of ladoUno) {
+    if (!uno.fecha || !Number.isFinite(uno.fecha.getTime())) continue
+    if (!Number.isFinite(uno.importe_ars) || !Number.isFinite(uno.importe_usd)) continue
+    if (Math.abs(uno.importe_ars)+Math.abs(uno.importe_usd)<0.01) continue
+    const candidatos=ladoN.filter(m=>compatibles(m,uno) && m.fecha &&
+      Number.isFinite(m.fecha.getTime()) && Math.abs(m.fecha.getTime()-uno.fecha!.getTime())/86400000<=ventanaDias*3 &&
+      Math.abs(m.importe_ars)+Math.abs(m.importe_usd)>=0.01 &&
+      Math.abs(m.importe_ars)<=Math.abs(uno.importe_ars)+tolerancia &&
+      Math.abs(m.importe_usd)<=Math.abs(uno.importe_usd)+0.01)
+    const combos=buscarCombinaciones(candidatos,uno,tolerancia)
+    // All feasible combinations are retained temporarily so global conflicts can
+    // be removed symmetrically. An exhausted search is never treated as unique.
+    if (combos===null) continue
+    for(const combo of combos){
+      const totalArs=combo.reduce((a,m)=>a+Math.abs(m.importe_ars),0)
+      const totalUsd=combo.reduce((a,m)=>a+Math.abs(m.importe_usd),0)
+      const importeUnoArs=Math.abs(uno.importe_ars),importeUnoUsd=Math.abs(uno.importe_usd)
+      const ids=combo.map(m=>m.id_unico).sort()
+      sugerencias.push({
+        id_unico:"sugAgr_"+JSON.stringify([reglaId,origenN,uno.id_unico,ids]),
+        tipo:origenN==="compania"?"N_a_1":"1_a_N",movs_lado_n:ids,mov_lado_1:uno.id_unico,
+        origen_n:origenN,origen_1:origenN==="compania"?"contraparte":"compania",
+        total_lado_n_ars:totalArs,total_lado_n_usd:totalUsd,
+        importe_lado_1_ars:importeUnoArs,importe_lado_1_usd:importeUnoUsd,
+        diferencia_ars:totalArs-importeUnoArs,diferencia_usd:totalUsd-importeUnoUsd,
+        score_confianza:calcularScoreAgrupado(combo.length,totalArs,importeUnoArs,tolerancia),regla_id:reglaId
+      })
+    }
   }
 }
-
-function buscarCombinacionSuma(
-  items: MovimientoResultado[],
-  objetivo: number,
-  tolerancia: number,
-  maxItems: number
-): MovimientoResultado[] | null {
-  const ordenados = [...items].sort((a, b) => {
-    const ia = Math.abs(a.importe_ars) || Math.abs(a.importe_usd)
-    const ib = Math.abs(b.importe_ars) || Math.abs(b.importe_usd)
-    return ib - ia
-  })
-
-  let mejor: MovimientoResultado[] | null = null
-  let mejorDif = Infinity
-  let nodos = 0
-  let abortado = false
-
-  function backtrack(idx: number, sumaActual: number, seleccionados: MovimientoResultado[]) {
-    // Presupuesto de nodos: si se agota, aborta la rama y toda la búsqueda.
-    if (nodos++ >= MAX_NODOS_COMBINACION) {
-      abortado = true
-      return
+function buscarCombinaciones(items:MovimientoResultado[],uno:MovimientoResultado,tol:number):MovimientoResultado[][]|null {
+  const sorted=[...items].sort((a,b)=>a.id_unico.localeCompare(b.id_unico))
+  const results:MovimientoResultado[][]=[]
+  let nodes=0, exhausted=false
+  const targetArs=uno.importe_ars,targetUsd=uno.importe_usd
+  function search(start:number,ars:number,usd:number,chosen:MovimientoResultado[]){
+    if(exhausted)return
+    if(++nodes>MAX_NODOS_COMBINACION){exhausted=true;return}
+    if(chosen.length>=2 && Math.abs(ars-targetArs)<=tol && Math.abs(usd-targetUsd)<=0.01)results.push([...chosen])
+    if(chosen.length>=MAX_TAMANO_GRUPO)return
+    // Sign compatibility makes the absolute sum monotonic per currency.
+    if(Math.abs(ars)>Math.abs(targetArs)+tol || Math.abs(usd)>Math.abs(targetUsd)+0.01)return
+    for(let i=start;i<sorted.length;i++){
+      const m=sorted[i]
+      chosen.push(m);search(i+1,ars+m.importe_ars,usd+m.importe_usd,chosen);chosen.pop()
+      if(exhausted)return
     }
-
-    const dif = Math.abs(sumaActual - objetivo)
-    if (dif <= tolerancia && seleccionados.length >= 2) {
-      if (dif < mejorDif) {
-        mejor = [...seleccionados]
-        mejorDif = dif
-      }
-    }
-
-    if (seleccionados.length >= maxItems) return
-    if (sumaActual > objetivo + tolerancia) return
-    if (idx >= ordenados.length) return
-    if (mejorDif === 0) return
-    if (abortado) return
-
-    const m = ordenados[idx]
-    const imp = Math.abs(m.importe_ars) || Math.abs(m.importe_usd)
-    seleccionados.push(m)
-    backtrack(idx + 1, sumaActual + imp, seleccionados)
-    seleccionados.pop()
-
-    if (abortado) return
-    backtrack(idx + 1, sumaActual, seleccionados)
   }
-
-  backtrack(0, 0, [])
-  return mejor
+  search(0,0,0,[])
+  return exhausted?null:results
+}
+function quitarAgrupacionesAmbiguas(sugerencias:SugerenciaAgrupada[]):SugerenciaAgrupada[]{
+  const counts=new Map<string,number>()
+  for(const s of sugerencias)for(const id of [...s.movs_lado_n,s.mov_lado_1])counts.set(id,(counts.get(id)??0)+1)
+  const perRule=new Map<string,number>()
+  return sugerencias.filter(s=>[...s.movs_lado_n,s.mov_lado_1].every(id=>counts.get(id)===1))
+    .sort((a,b)=>a.id_unico.localeCompare(b.id_unico))
+    .filter(s=>{const key=s.regla_id??"";const n=perRule.get(key)??0;if(n>=MAX_GRUPOS_POR_REGLA)return false;perRule.set(key,n+1);return true})
 }
 
 function calcularScoreAgrupado(

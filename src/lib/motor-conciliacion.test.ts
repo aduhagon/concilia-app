@@ -459,3 +459,33 @@ describe("D003 — seguridad de coincidencias individuales",()=>{
     expect(conciliar([pago("a","compania",100,{fecha:new Date(NaN)}),pago("b","contraparte",100)],plantilla()).decisiones).toHaveLength(0)
   })
 })
+
+describe("D003 — grupos sin reutilización y con certeza monetaria",()=>{
+  const p=(id:string,origen:"compania"|"contraparte",importe_ars:number,extra:Partial<MovimientoNorm>={})=>mov({id_unico:id,origen,tipo_original:"PAGO",importe_ars,...extra})
+  it("detecta un grupo inequívoco en ambas orientaciones",()=>{
+    for(const lado of ["compania","contraparte"] as const){
+      const otro=lado==="compania"?"contraparte":"compania"
+      const rows=[p("a",lado,60),p("b",lado,40),p("c",otro,100)]
+      const r=conciliar(rows,plantilla())
+      expect(r.sugerencias_agrupadas).toHaveLength(1)
+      expect(r.sugerencias_agrupadas[0].movs_lado_n).toEqual(["a","b"])
+      expect(r.sugerencias_agrupadas[0].mov_lado_1).toBe("c")
+      expect(conciliar([...rows].reverse(),plantilla()).sugerencias_agrupadas).toEqual(r.sugerencias_agrupadas)
+    }
+  })
+  it("descarta grupos que compiten por las mismas filas",()=>{
+    expect(conciliar([p("a","compania",60),p("b","compania",40),p("c","contraparte",100),p("d","contraparte",100)],plantilla()).sugerencias_agrupadas).toHaveLength(0)
+  })
+  it("descarta combinaciones alternativas para el mismo objetivo",()=>{
+    expect(conciliar([p("a","compania",60),p("b","compania",40),p("c","compania",40),p("d","contraparte",100)],plantilla()).sugerencias_agrupadas).toHaveLength(0)
+  })
+  it("no agrupa signos opuestos, monedas incompatibles o fechas ausentes",()=>{
+    for(const extra of [{importe_ars:-60},{moneda:"USD" as const,importe_usd:60},{fecha:null}]){
+      expect(conciliar([p("a","compania",60,extra),p("b","compania",40),p("c","contraparte",100)],plantilla()).sugerencias_agrupadas).toHaveLength(0)
+    }
+  })
+  it("exige que el total USD también coincida",()=>{
+    const rows=[p("a","compania",60,{importe_usd:6}),p("b","compania",40,{importe_usd:4}),p("c","contraparte",100,{importe_usd:11})]
+    expect(conciliar(rows,plantilla()).sugerencias_agrupadas).toHaveLength(0)
+  })
+})

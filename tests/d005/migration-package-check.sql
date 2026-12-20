@@ -192,3 +192,32 @@ DO $test$ DECLARE r jsonb; BEGIN
 END $test$;
 ROLLBACK;
 SELECT 'D005 PASS: group amounts verified and individual overlap denied' AS evidence;
+
+-- Exercise actual consolidated save RPC, not only the summary helper.
+BEGIN;
+INSERT INTO public.periodos(id,grupo_id,label,anio,mes,fecha_inicio,fecha_fin,estado)
+VALUES('60000000-0000-0000-0000-000000000003','20000000-0000-0000-0000-000000000001','Enero 2027',2027,1,'2027-01-01','2027-01-31','abierto');
+SET ROLE service_role;
+DO $test$
+DECLARE
+ rid uuid:='70000000-0000-0000-0000-000000000095';
+ actor uuid:='10000000-0000-0000-0000-000000000001';
+ h jsonb:='{"contraparte_id":"30000000-0000-0000-0000-000000000001","cuenta_proveedor_id":"50000000-0000-0000-0000-000000000001","periodo_id":"60000000-0000-0000-0000-000000000003","resumen":{"conciliados":999,"saldo_compania_ars":999999,"grupos_conciliados":88,"forged":true}}';
+ a jsonb; m jsonb; g jsonb; r jsonb;
+BEGIN
+ a:=jsonb_build_array(
+ jsonb_build_object('id','81000000-0000-0000-0000-000000000001','origen','compania','nombre_original','synthetic-a.xlsx','hash_sha256',repeat('a',64),'filas_detectadas',2,'filas_procesadas',2),
+ jsonb_build_object('id','81000000-0000-0000-0000-000000000002','origen','contraparte','nombre_original','synthetic-b.xlsx','hash_sha256',repeat('b',64),'filas_detectadas',1,'filas_procesadas',1));
+ m:='[
+ {"id":"82000000-0000-0000-0000-000000000001","archivo_fuente_id":"81000000-0000-0000-0000-000000000001","origen":"compania","importe_ars":60,"importe_usd":6,"moneda":"ARS","estado_conciliacion":"conciliado"},
+ {"id":"82000000-0000-0000-0000-000000000002","archivo_fuente_id":"81000000-0000-0000-0000-000000000001","origen":"compania","importe_ars":40,"importe_usd":4,"moneda":"ARS","estado_conciliacion":"conciliado"},
+ {"id":"82000000-0000-0000-0000-000000000003","archivo_fuente_id":"81000000-0000-0000-0000-000000000002","origen":"contraparte","importe_ars":100,"importe_usd":10,"moneda":"ARS","estado_conciliacion":"conciliado"}]';
+ g:='[{"tipo":"N_a_1","movs_lado_n":["82000000-0000-0000-0000-000000000001","82000000-0000-0000-0000-000000000002"],"mov_lado_1":"82000000-0000-0000-0000-000000000003","total_lado_n_ars":100,"total_lado_n_usd":10,"importe_lado_1_ars":100,"importe_lado_1_usd":10,"diferencia_ars":0,"diferencia_usd":0}]';
+ IF public.d002_guardar_conciliacion(rid,actor,h,a,m,g,'[]') IS DISTINCT FROM rid THEN RAISE EXCEPTION 'Save id mismatch'; END IF;
+ SELECT resumen INTO r FROM public.conciliaciones WHERE id=rid;
+ IF r IS NULL OR r ? 'forged' OR NOT r @> '{"total_compania":2,"total_contraparte":1,"conciliados":1,"coincidencias_individuales":0,"grupos_conciliados":1,"movimientos_conciliados":3,"pendientes_compania":0,"pendientes_contraparte":0,"saldo_compania_ars":100,"saldo_contraparte_ars":100,"diferencia_final_ars":0}'::jsonb THEN RAISE EXCEPTION 'Client summary persisted or mismatch: %',r; END IF;
+ IF (SELECT count(*) FROM public.movimientos WHERE conciliacion_id=rid)<>3 OR (SELECT count(*) FROM public.archivos_fuente WHERE conciliacion_id=rid)<>2 OR (SELECT count(*) FROM public.matches_agrupados WHERE conciliacion_id=rid)<>1 OR (SELECT count(*) FROM public.audit_log WHERE entidad_id=rid AND accion='conciliacion_creada')<>1 THEN RAISE EXCEPTION 'Save evidence incomplete'; END IF;
+END $test$;
+RESET ROLE;
+ROLLBACK;
+SELECT 'D005 PASS: actual consolidated save overrides forged client summary and preserves transactional evidence' AS evidence;

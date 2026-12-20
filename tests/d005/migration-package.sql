@@ -479,4 +479,11 @@ BEGIN
 END $guard$;
 CREATE TRIGGER d005_guard_periodo_estado BEFORE UPDATE OF estado ON public.periodos FOR EACH ROW EXECUTE FUNCTION public.d005_guard_periodo_estado();
 
+
+-- SOURCE: tests/d005/notification-session-guard.sql
+-- Candidate after consolidated D005 package.
+CREATE POLICY d005_notification_active_session ON public.notificaciones AS RESTRICTIVE FOR ALL TO authenticated
+USING (public.get_mi_grupo_id() IS NOT NULL AND usuario_id=auth.uid())
+WITH CHECK (public.get_mi_grupo_id() IS NOT NULL AND usuario_id=auth.uid());
+
 COMMIT;

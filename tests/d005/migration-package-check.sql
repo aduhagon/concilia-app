@@ -62,6 +62,10 @@ CREATE POLICY invitaciones_update ON public.invitaciones FOR UPDATE TO authentic
 GRANT SELECT,INSERT,UPDATE,DELETE ON public.invitaciones TO authenticated,service_role;
 ALTER ROLE service_role BYPASSRLS;
 
+ALTER TABLE public.notificaciones ENABLE ROW LEVEL SECURITY;
+CREATE POLICY fixture_notification_select ON public.notificaciones FOR SELECT TO authenticated USING(usuario_id=auth.uid());
+CREATE POLICY fixture_notification_update ON public.notificaciones FOR UPDATE TO authenticated USING(usuario_id=auth.uid()) WITH CHECK(usuario_id=auth.uid());
+INSERT INTO public.super_admins VALUES ('90000000-0000-0000-0000-000000000001');
 \ir migration-package.sql
 DO $verify$ BEGIN
  IF EXISTS(SELECT 1 FROM baseline_evidence b FULL JOIN public.conciliaciones c USING(id) WHERE b.payload IS DISTINCT FROM to_jsonb(c)) THEN RAISE EXCEPTION 'Historical header changed'; END IF;
@@ -80,3 +84,21 @@ DO $verify$ BEGIN
  IF (SELECT count(*) FROM public.notificaciones)<>2 OR (SELECT count(*) FROM public.firmas_conciliacion)<>2 OR (SELECT estado FROM public.periodos)<>'cerrado' THEN RAISE EXCEPTION 'Integrated evidence missing'; END IF;
 END $verify$;
 SELECT 'D005 PASS: exact consolidated package preserves historical header and integrates transition, notifications, signatures and period closure' AS evidence;
+
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000002',false);
+DO $verify$ BEGIN
+ IF (SELECT count(*) FROM public.notificaciones)<>1 THEN RAISE EXCEPTION 'Active notification scope incorrect'; END IF;
+END $verify$;
+SELECT set_config('request.jwt.claim.sub','90000000-0000-0000-0000-000000000001',false);
+SELECT public.set_grupo_activo('20000000-0000-0000-0000-000000000001',false);
+SELECT set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000002',false);
+DO $verify$ BEGIN
+ IF EXISTS(SELECT 1 FROM public.notificaciones) THEN RAISE EXCEPTION 'Suspended user retains notifications'; END IF;
+ UPDATE public.notificaciones SET leida=true;
+ IF FOUND THEN RAISE EXCEPTION 'Suspended user updated notifications'; END IF;
+END $verify$;
+SELECT set_config('request.jwt.claim.sub','90000000-0000-0000-0000-000000000001',false);
+SELECT public.set_grupo_activo('20000000-0000-0000-0000-000000000001',true);
+RESET ROLE;
+SELECT 'D005 PASS: restrictive notification RLS denies suspended session' AS evidence;

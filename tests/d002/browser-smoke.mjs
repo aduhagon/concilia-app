@@ -147,7 +147,7 @@ try {
   await waitFor(async()=>{const r=await fetch(app+"/login");return r.ok},"Next app ready",30000)
   const chromeBin=process.env.CHROME_BIN??["/usr/bin/google-chrome","/usr/bin/chromium","/usr/bin/chromium-browser"].find(existsSync)
   assert.ok(chromeBin,"Chromium/Chrome must be installed on CI runner")
-  chrome=spawn(chromeBin,["--headless=new","--no-sandbox","--disable-dev-shm-usage","--disable-gpu","--no-first-run","--no-default-browser-check","--disable-background-networking","--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost","--remote-debugging-port=0","--remote-debugging-address=127.0.0.1","--user-data-dir="+join(tmp,"chrome"),"about:blank"],{stdio:["ignore","pipe","pipe"]})
+  chrome=spawn(chromeBin,["--headless=new","--no-sandbox","--disable-dev-shm-usage","--disable-gpu","--no-first-run","--no-proxy-server","--no-default-browser-check","--disable-background-networking","--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1","--remote-debugging-port=0","--remote-debugging-address=127.0.0.1","--user-data-dir="+join(tmp,"chrome"),"about:blank"],{stdio:["ignore","pipe","pipe"]})
   chrome.stderr.on("data",d=>{chromeLog=(chromeLog+d.toString()).slice(-4000)})
   const portFile=join(tmp,"chrome","DevToolsActivePort")
   await waitFor(()=>existsSync(portFile),"Chrome devtools")

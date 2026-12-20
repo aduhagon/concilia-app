@@ -146,3 +146,30 @@ DO $test$ BEGIN
  IF (SELECT count(*) FROM public.firmas_conciliacion)<>2 OR (SELECT count(*) FROM public.notificaciones)<>2 THEN RAISE EXCEPTION 'Denied legacy transitions generated side effects'; END IF;
 END $test$;
 SELECT 'D005 PASS: synthetic null-period and closed-period records preserved with denied transitions' AS evidence;
+
+-- Isolated transactional check, roll back all additional fixture rows.
+BEGIN;
+INSERT INTO public.periodos(id,grupo_id,label,anio,mes,fecha_inicio,fecha_fin,estado) VALUES ('60000000-0000-0000-0000-000000000003','20000000-0000-0000-0000-000000000001','Enero 2027',2027,1,'2027-01-01','2027-01-31','abierto');
+INSERT INTO public.conciliaciones(id,usuario_id,contraparte_id,cuenta_proveedor_id,periodo_id,estado,resumen) VALUES ('70000000-0000-0000-0000-000000000096','10000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000001','50000000-0000-0000-0000-000000000001','60000000-0000-0000-0000-000000000003','finalizada','{}');
+INSERT INTO public.movimientos(id,conciliacion_id,origen,importe_ars,importe_usd,moneda,estado_conciliacion)
+VALUES ('80000000-0000-0000-0000-000000000001','70000000-0000-0000-0000-000000000096','compania',60,6,'ARS','conciliado'),
+('80000000-0000-0000-0000-000000000002','70000000-0000-0000-0000-000000000096','compania',40,4,'ARS','conciliado'),
+('80000000-0000-0000-0000-000000000003','70000000-0000-0000-0000-000000000096','contraparte',100,10,'ARS','conciliado');
+DO $test$ BEGIN
+ BEGIN
+ INSERT INTO public.matches_agrupados(conciliacion_id,tipo,movs_lado_n,mov_lado_1,total_lado_n_ars,total_lado_n_usd,importe_lado_1_ars,importe_lado_1_usd,diferencia_ars,diferencia_usd,estado)
+ VALUES ('70000000-0000-0000-0000-000000000096','N_a_1',ARRAY['80000000-0000-0000-0000-000000000001','80000000-0000-0000-0000-000000000002']::uuid[],'80000000-0000-0000-0000-000000000003',999,10,100,10,899,0,'aceptado');
+ RAISE EXCEPTION 'Forged group accepted';
+ EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+END $test$;
+INSERT INTO public.matches_agrupados(conciliacion_id,tipo,movs_lado_n,mov_lado_1,total_lado_n_ars,total_lado_n_usd,importe_lado_1_ars,importe_lado_1_usd,diferencia_ars,diferencia_usd,estado)
+VALUES ('70000000-0000-0000-0000-000000000096','N_a_1',ARRAY['80000000-0000-0000-0000-000000000001','80000000-0000-0000-0000-000000000002']::uuid[],'80000000-0000-0000-0000-000000000003',100,10,100,10,0,0,'aceptado');
+DO $test$ BEGIN
+ BEGIN
+ INSERT INTO public.motor_decisiones(conciliacion_id,mov_compania_id,mov_contraparte_id,nivel_match,criterio,score_confianza,candidatos_evaluados)
+ VALUES ('70000000-0000-0000-0000-000000000096','80000000-0000-0000-0000-000000000001','80000000-0000-0000-0000-000000000003',1,'synthetic',100,1);
+ RAISE EXCEPTION 'Grouped movement reused';
+ EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+END $test$;
+ROLLBACK;
+SELECT 'D005 PASS: group amounts verified and individual overlap denied' AS evidence;

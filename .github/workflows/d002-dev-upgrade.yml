@@ -23,6 +23,8 @@ jobs:
       - name: Generate pinned test tooling and safe transitive updates
         run: |
           npm uninstall --package-lock-only --ignore-scripts vitest @vitest/coverage-v8
+          node --version
+          npm install --package-lock-only --ignore-scripts --save-dev --save-exact @types/node@24
           npm install --package-lock-only --ignore-scripts --save-dev --save-exact vitest@5.1.2 @vitest/coverage-v8@5.1.2
           npm audit fix --package-lock-only --ignore-scripts || true
           npm ci --no-audit --no-fund

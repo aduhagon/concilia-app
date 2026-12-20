@@ -916,8 +916,8 @@ export default function DetalleConciliacionPage() {
                     <td className="px-2 py-1">{a.fecha}</td>
                     <td className="px-2 py-1">{a.concepto}</td>
                     <td className="px-2 py-1 font-mono">{a.comprobante ?? ""}</td>
-                    <td className="px-2 py-1 num text-right">{a.importe_importeInformado(usd)}</td>
-                    <td className="px-2 py-1 num text-right">{a.importe_importeInformado(ars)}</td>
+                    <td className="px-2 py-1 num text-right">{importeInformado(a.importe_usd)}</td>
+                    <td className="px-2 py-1 num text-right">{importeInformado(a.importe_ars)}</td>
                   </tr>
                 ))}
               </tbody>

@@ -51,6 +51,15 @@ export function conciliar(
   movimientos: MovimientoNorm[],
   plantilla: PlantillaProveedor
 ): ResultadoConciliacionConLog {
+  // Invalid configuration must not silently fall back to a permissive comparison.
+  for (const regla of plantilla.reglas_tipos) {
+    const tol=regla.tolerancia_importe_override ?? plantilla.config.tolerancia_importe
+    if (!Number.isFinite(tol) || tol<0) throw new Error("Tolerancia monetaria inválida: "+regla.id)
+    if(regla.metodo_match==="importe_fecha"){
+      const ventana=regla.ventana_dias ?? plantilla.config.ventana_dias_default
+      if(!Number.isFinite(ventana)||ventana<0)throw new Error("Ventana de fechas inválida: "+regla.id)
+    }
+  }
   const decisiones: DecisionMotor[] = []
   const sugerencias: SugerenciaAgrupada[] = []
 

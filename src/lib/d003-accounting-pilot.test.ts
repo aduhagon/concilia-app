@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest"
 import * as XLSX from "xlsx"
 import { leerExcel, normalizarCompania, normalizarContraparte } from "./excel-parser"
-import { conciliar } from "./motor-conciliacion"
+import { conciliar, aceptarAgrupacion } from "./motor-conciliacion"
+import { armarPapelConciliacion } from "./papel-conciliacion"
 import type { PlantillaProveedor, ConstructorClave } from "@/types"
 
 const clave:ConstructorClave={tipo:"visual",operaciones:[{op:"campo",valor:"ref"}]}
@@ -84,5 +85,34 @@ describe("D003 bilateral currency workbook evidence",()=>{
  it("does not classify explicit ARS versus USD as exact even if magnitudes coincide",async()=>{
    const r=await ejecutar([row("MIX",100)],[row("MIX",100,"FAC","2026-12-10","USD")])
    expect(r.decisiones).toHaveLength(0)
+ })
+})
+
+describe("D005 synthetic acceptance: workbook to accounting paper",()=>{
+ it("conserves a pair, a manually accepted group and a classified pending movement",async()=>{
+  const r=await ejecutar([row("F",200),row("A",60,"PAGO"),row("B",40,"PAGO"),row("P",25,"FAC")],[row("F",200),row("C",100,"PAGO")])
+  expect(r.decisiones).toHaveLength(1)
+  expect(r.sugerencias_agrupadas).toHaveLength(1)
+  const n=aceptarAgrupacion(r,r.sugerencias_agrupadas[0].id_unico,new Set())!
+  expect(n.resumen).toMatchObject({total_compania:4,total_contraparte:2,conciliados:2,coincidencias_individuales:1,grupos_conciliados:1,movimientos_conciliados:5,pendientes_compania:1,pendientes_contraparte:0,saldo_compania_ars:325,saldo_contraparte_ars:300})
+  const saldos={inicial_compania_ars:1000,inicial_contraparte_ars:1000,inicial_compania_usd:0,inicial_contraparte_usd:0,final_compania_ars:1325,final_contraparte_ars:1300,final_compania_usd:0,final_contraparte_usd:0,tc_cierre:1}
+  const sin=armarPapelConciliacion(n,saldos,[],{})
+  expect(sin.diferencia_sin_explicar_ars).toBe(25)
+  const papel=armarPapelConciliacion(n,saldos,[],{cmp_3:"no_contraparte"})
+  expect(papel).toMatchObject({diferencia_esperada_ars:25,diferencia_explicada_ars:25,diferencia_sin_explicar_ars:0,diferencia_sin_explicar_usd:0,control_integridad:{ok:true}})
+  console.log("D005 PILOT: 6 XLSX rows; 1 pair, 1 accepted group, 1 classified pending; independent opening 1000/1000, closing 1325/1300, explained 25, residual 0")
+ })
+ it("does not conceal grouped ARS residual within configured tolerance",async()=>{
+  const cfg={...plantilla,config:{...plantilla.config,tolerancia_importe:1}}
+  const r=await ejecutar([row("A",60,"PAGO"),row("B",40,"PAGO")],[row("C",100.5,"PAGO")],cfg)
+  expect(r.sugerencias_agrupadas).toHaveLength(1)
+  const n=aceptarAgrupacion(r,r.sugerencias_agrupadas[0].id_unico,new Set())!
+  const papel=armarPapelConciliacion(n,{inicial_compania_ars:0,inicial_contraparte_ars:0,inicial_compania_usd:0,inicial_contraparte_usd:0,final_compania_ars:100,final_contraparte_ars:100.5,final_compania_usd:0,final_contraparte_usd:0,tc_cierre:1},[],{})
+  expect(papel.diferencia_sin_explicar_ars).toBe(-0.5)
+ })
+ it("rejects invalid configuration before matching",async()=>{
+  for(const bad of [-1,NaN,Infinity]){
+   await expect(ejecutar([row("F",100)],[row("F",100)],{...plantilla,config:{...plantilla.config,tolerancia_importe:bad}})).rejects.toThrow(/Tolerancia monetaria/)
+  }
  })
 })

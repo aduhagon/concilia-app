@@ -49,6 +49,10 @@ jobs:
           SQL
       - name: Verify invitation claim under actual PostgreSQL lock contention
         run: bash tests/d002/invitation-concurrency.sh
+      - name: Verify last administrator under PostgreSQL contention
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE d005_admin_test'
+          bash tests/d005/admin-concurrency.sh
       - name: Execute identity RLS regression
         run: psql -X -v ON_ERROR_STOP=1 -f tests/d002/identity-fixture.sql
       - name: Execute atomic approval model

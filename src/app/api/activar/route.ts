@@ -79,12 +79,12 @@ export async function POST(req: NextRequest) {
       password?: string
     }
 
-    if (!token) {
+    if (typeof token !== "string" || !token || token.length > 512) {
       return NextResponse.json({ error: "Falta el token." }, { status: 400 })
     }
-    if (typeof password !== "string" || password.length < 8 || password.length > 72) {
+    if (typeof password !== "string" || password.length < 8 || new TextEncoder().encode(password).length > 72) {
       return NextResponse.json(
-        { error: "La contraseña debe tener al menos 8 caracteres." },
+        { error: "La contraseña debe tener al menos 8 caracteres y no superar 72 bytes." },
         { status: 400 }
       )
     }

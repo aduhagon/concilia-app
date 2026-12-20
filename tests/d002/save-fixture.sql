@@ -35,15 +35,43 @@ BEGIN
  BEGIN
  PERFORM public.d002_guardar_conciliacion(id,actor,h,a,m,g||g,d);
  RAISE EXCEPTION 'Reused grouping accepted'; EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+ -- A file may report more detected rows than processed, but cannot misstate the stored count.
+ BEGIN
+ PERFORM public.d002_guardar_conciliacion(id,actor,h,jsonb_set(jsonb_set(a,'{0,filas_detectadas}','2'),'{0,filas_procesadas}','2'),m,g,d);
+ RAISE EXCEPTION 'Overstated processed count accepted'; EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+ BEGIN
+ PERFORM public.d002_guardar_conciliacion(id,actor,h,jsonb_set(a,'{0,filas_procesadas}','0'),m,g,d);
+ RAISE EXCEPTION 'Understated processed count accepted'; EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+ BEGIN
+ PERFORM public.d002_guardar_conciliacion(id,actor,h,a,m,jsonb_set(g,'{0,tipo}','"1_a_N"'),d);
+ RAISE EXCEPTION 'Reversed group sides accepted'; EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+ BEGIN
+ PERFORM public.d002_guardar_conciliacion(id,actor,h,a,m,jsonb_set(g,'{0,tipo}','null'),d);
+ RAISE EXCEPTION 'Null grouping type accepted'; EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+ -- Two company movements, no counterpart movement: valid source counts but invalid group.
+ BEGIN
+ PERFORM public.d002_guardar_conciliacion(id,actor,h,
+   jsonb_set(jsonb_set(jsonb_set(a,'{0,filas_detectadas}','2'),'{0,filas_procesadas}','2'),'{1,filas_procesadas}','0'),
+   jsonb_set(jsonb_set(m,'{1,archivo_fuente_id}','"80000000-0000-0000-0000-000000000001"'),'{1,origen}','"compania"'),g,d);
+ RAISE EXCEPTION 'Same-side grouping accepted'; EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
  BEGIN
  PERFORM public.d002_guardar_conciliacion(id,actor,h,a,m,g,d||'[{"nivel_match":1,"criterio":"audit failure"}]'::jsonb);
  RAISE EXCEPTION 'Audit failure not injected'; EXCEPTION WHEN check_violation THEN NULL; END;
  IF EXISTS(SELECT 1 FROM conciliaciones) OR EXISTS(SELECT 1 FROM archivos_fuente) OR EXISTS(SELECT 1 FROM movimientos) OR EXISTS(SELECT 1 FROM matches_agrupados) OR EXISTS(SELECT 1 FROM motor_decisiones) OR EXISTS(SELECT 1 FROM audit_log) THEN RAISE EXCEPTION 'Partial save'; END IF;
- PERFORM public.d002_guardar_conciliacion(id,actor,h,a,m,g,d);
+ -- Verify the inverse orientation also succeeds; deliberately roll this trial back.
+ BEGIN
+ PERFORM public.d002_guardar_conciliacion(id,actor,h,a,m,
+  '[{"tipo":"1_a_N","movs_lado_n":["90000000-0000-0000-0000-000000000002"],"mov_lado_1":"90000000-0000-0000-0000-000000000001"}]'::jsonb,d);
+ IF NOT EXISTS(SELECT 1 FROM matches_agrupados WHERE tipo='1_a_N') THEN RAISE EXCEPTION 'Inverse grouping missing'; END IF;
+ RAISE SQLSTATE 'ZX001' USING MESSAGE='Rollback successful inverse trial';
+ EXCEPTION WHEN SQLSTATE 'ZX001' THEN NULL; END;
+ -- Extra detected but unprocessed lines remain allowed (e.g. headings), with actual counts preserved.
+ PERFORM public.d002_guardar_conciliacion(id,actor,h,jsonb_set(a,'{0,filas_detectadas}','2'),m,g,d);
+ IF (SELECT filas_detectadas FROM archivos_fuente WHERE origen='compania')<>2 OR (SELECT filas_procesadas FROM archivos_fuente WHERE origen='compania')<>1 THEN RAISE EXCEPTION 'Source counters not preserved'; END IF;
  IF (SELECT estado FROM conciliaciones)<>'finalizada' OR (SELECT count(*) FROM archivos_fuente)<>2 OR (SELECT count(*) FROM movimientos)<>2 OR (SELECT count(*) FROM matches_agrupados)<>1 OR (SELECT count(*) FROM motor_decisiones)<>501 OR (SELECT count(*) FROM audit_log)<>1 THEN RAISE EXCEPTION 'Incomplete save'; END IF;
  BEGIN
  PERFORM public.d002_guardar_conciliacion(id,actor,h,a,m,g,d);
  RAISE EXCEPTION 'Duplicate accepted'; EXCEPTION WHEN unique_violation THEN NULL; END;
 END $test$;
 RESET ROLE;
-SELECT 'save candidate regression passed' AS result;
+SELECT 'save candidate regression passed; source counts and grouped origins verified' AS result;

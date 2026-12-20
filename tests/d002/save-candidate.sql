@@ -47,12 +47,26 @@ BEGIN
  INSERT INTO public.movimientos(id,conciliacion_id,archivo_fuente_id,fila_origen,origen,fecha,tipo_original,tipo_normalizado,comprobante_raw,clave_calculada,importe_ars,importe_usd,moneda,descripcion,estado_conciliacion)
  VALUES(m.id,p_id,m.archivo_fuente_id,m.fila_origen,m.origen,m.fecha,m.tipo_original,m.tipo_normalizado,m.comprobante_raw,m.clave_calculada,m.importe_ars,m.importe_usd,m.moneda,m.descripcion,m.estado_conciliacion);
  END LOOP;
+ -- Source counts are claims from the client; reconcile them against the persisted rows.
+ IF EXISTS (
+  SELECT 1 FROM public.archivos_fuente f
+  LEFT JOIN (SELECT archivo_fuente_id,count(*) AS cantidad FROM public.movimientos
+             WHERE conciliacion_id=p_id GROUP BY archivo_fuente_id) v ON v.archivo_fuente_id=f.id
+  WHERE f.conciliacion_id=p_id AND f.filas_procesadas IS DISTINCT FROM coalesce(v.cantidad,0)
+ ) THEN RAISE EXCEPTION 'Source processed row count mismatch' USING ERRCODE='22023'; END IF;
  FOR item IN SELECT value FROM jsonb_array_elements(p_agrupaciones) LOOP
  g := jsonb_populate_record(NULL::public.matches_agrupados,item);
  IF g.mov_lado_1 IS NULL OR coalesce(cardinality(g.movs_lado_n),0)=0 OR
  EXISTS(SELECT 1 FROM unnest(array_append(g.movs_lado_n,g.mov_lado_1)) x WHERE x IS NULL OR x=ANY(ids) OR NOT EXISTS(SELECT 1 FROM public.movimientos v WHERE v.id=x AND v.conciliacion_id=p_id))
  OR (SELECT count(DISTINCT x) FROM unnest(array_append(g.movs_lado_n,g.mov_lado_1)) x)<>cardinality(g.movs_lado_n)+1
  THEN RAISE EXCEPTION 'Invalid or reused grouped movement' USING ERRCODE='22023'; END IF;
+ -- The motor defines N_a_1 as company N versus counterparty 1, and 1_a_N as the reverse.
+ IF g.tipo IS NULL OR g.tipo NOT IN ('N_a_1','1_a_N') OR
+  EXISTS(SELECT 1 FROM public.movimientos v WHERE v.id=ANY(g.movs_lado_n) AND v.conciliacion_id=p_id
+   AND v.origen IS DISTINCT FROM CASE WHEN g.tipo='N_a_1' THEN 'compania' ELSE 'contraparte' END)
+  OR NOT EXISTS(SELECT 1 FROM public.movimientos v WHERE v.id=g.mov_lado_1 AND v.conciliacion_id=p_id
+   AND v.origen=CASE WHEN g.tipo='N_a_1' THEN 'contraparte' ELSE 'compania' END)
+ THEN RAISE EXCEPTION 'Invalid grouped movement origins' USING ERRCODE='22023'; END IF;
  ids:=ids||g.movs_lado_n||g.mov_lado_1;
  INSERT INTO public.matches_agrupados(conciliacion_id,tipo,movs_lado_n,mov_lado_1,total_lado_n_ars,total_lado_n_usd,importe_lado_1_ars,importe_lado_1_usd,diferencia_ars,diferencia_usd,estado,score_confianza,aceptado_por,aceptado_en)
  VALUES(p_id,g.tipo,g.movs_lado_n,g.mov_lado_1,g.total_lado_n_ars,g.total_lado_n_usd,g.importe_lado_1_ars,g.importe_lado_1_usd,g.diferencia_ars,g.diferencia_usd,'aceptado',g.score_confianza,p_actor,now());

@@ -199,16 +199,39 @@ function matchPorClave(compania:MovimientoResultado[],contraparte:MovimientoResu
   }
 }
 function matchPorImporteFecha(compania:MovimientoResultado[],contraparte:MovimientoResultado[],ventanaDias:number,tolerancia:number,decisiones:DecisionMotor[]) {
+  if (!Number.isFinite(tolerancia)||tolerancia<0||!Number.isFinite(ventanaDias)||ventanaDias<0) return
   const distance=(a:MovimientoResultado,b:MovimientoResultado)=>a.fecha&&b.fecha?Math.abs(a.fecha.getTime()-b.fecha.getTime())/86400000:Infinity
-  const nearest=(a:MovimientoResultado,others:MovimientoResultado[])=>{
-    const eligible=others.filter(b=>importesExactos(a,b,tolerancia)&&Number.isFinite(distance(a,b))&&distance(a,b)<=ventanaDias)
-    const best=Math.min(...eligible.map(b=>distance(a,b)))
-    const ties=eligible.filter(b=>distance(a,b)===best)
-    return {one:ties.length===1?ties[0]:null,count:eligible.length,dist:best}
+  // Sort only once per side. A binary range search limits the candidates to
+  // amounts within tolerance; the original exact currency/date guards remain.
+  const index=(rows:MovimientoResultado[])=>rows.filter(r=>Number.isFinite(r.importe_ars)).sort((a,b)=>a.importe_ars-b.importe_ars)
+  const left=index(compania),right=index(contraparte)
+  const lower=(rows:MovimientoResultado[],value:number)=>{
+    let lo=0,hi=rows.length
+    while(lo<hi){const mid=lo+Math.floor((hi-lo)/2);if(rows[mid].importe_ars<value)lo=mid+1;else hi=mid}
+    return lo
   }
+  const nearest=(a:MovimientoResultado,others:MovimientoResultado[])=>{
+    let one:MovimientoResultado|null=null,count=0,dist=Infinity,ties=0
+    if(!Number.isFinite(a.importe_ars))return {one,count,dist}
+    // A tiny floating-point margin only widens the index window. The
+    // original tolerance comparison still decides actual eligibility.
+    const margin=Number.EPSILON*Math.max(1,Math.abs(a.importe_ars),tolerancia)*4
+    for(let i=lower(others,a.importe_ars-tolerancia-margin);i<others.length&&others[i].importe_ars<=a.importe_ars+tolerancia+margin;i++){
+      const b=others[i],d=distance(a,b)
+      if(!Number.isFinite(d)||d>ventanaDias||!importesExactos(a,b,tolerancia))continue
+      count++
+      if(d<dist){one=b;dist=d;ties=1}
+      else if(d===dist)ties++
+    }
+    return {one:ties===1?one:null,count,dist}
+  }
+  const reverse=new Map<MovimientoResultado,ReturnType<typeof nearest>>()
   for(const a of compania){
-    const {one:b,count,dist}=nearest(a,contraparte)
-    if(!b||nearest(b,compania).one!==a||a.match_id||b.match_id)continue
+    const {one:b,count,dist}=nearest(a,right)
+    if(!b||a.match_id||b.match_id)continue
+    let back=reverse.get(b)
+    if(!back){back=nearest(b,left);reverse.set(b,back)}
+    if(back.one!==a)continue
     registrarPar(a,b,"conciliado",3,"importe_fecha",Math.max(50,90-dist*5),decisiones,count)
   }
 }

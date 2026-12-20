@@ -112,6 +112,8 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Seed disposable browser database
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/d002/browser-seed.sql
       - name: Install locked dependencies
         run: npm ci --no-audit --no-fund
       - name: Production build and Next.js type generation
@@ -120,7 +122,5 @@ jobs:
         run: npx --no-install tsc --noEmit
       - name: Existing unit regression
         run: npm test
-      - name: Seed disposable browser database
-        run: psql -X -v ON_ERROR_STOP=1 -f tests/d002/browser-seed.sql
       - name: Exercise Chromium and real SQL candidates through isolated HTTP fixture
         run: node tests/d002/browser-smoke.mjs

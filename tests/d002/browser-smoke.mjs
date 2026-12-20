@@ -129,7 +129,7 @@ const server=createServer(async(req,res)=>{
   }catch(e){console.error("Fixture transport error",String(e));response(res,500,{message:"fixture error"})}
 })
 const tmp=mkdtempSync(join(tmpdir(),"d002-browser-"))
-let next,chrome,ws
+let next,chrome,ws,inspectPage
 let appLog="",chromeLog="",stage="startup"
 const browserErrors=[]
 async function waitFor(fn,label,ms=20000){
@@ -170,6 +170,7 @@ try {
     if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description??r.exceptionDetails.text)
     return r.result.value
   }
+  inspectPage=()=>js("location.pathname+' | '+document.body?.innerText.slice(0,1800)")
   const q=JSON.stringify
   const has=txt=>js("document.body?.innerText?.includes("+q(txt)+")")
   const waitText=txt=>waitFor(()=>has(txt),txt)
@@ -274,6 +275,7 @@ try {
   console.log("BROWSER PASS: controlled reopening, previous signatures retained and displayed historical, audit and history persisted")
 } catch(e) {
   console.error("Browser smoke failed at",stage,e.message, "browser errors:",browserErrors.slice(-8))
+  if(inspectPage) { try{console.error("Synthetic page:",await inspectPage())}catch{} }
   console.error("Next output:",appLog.slice(-5000));console.error("Chrome output:",chromeLog.slice(-1000))
   process.exitCode=1
 } finally {

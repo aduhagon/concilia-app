@@ -34,13 +34,11 @@ export function armarPapelConciliacion(
   const difEsperadaUsd = saldos.final_compania_usd - saldos.final_contraparte_usd
 
   // Pendientes de cada lado (los que no matchearon)
-  const pendientes = movs.filter((m) => m.estado === "pendiente")
+  const pendientes = movs.filter((m) => m.estado === "pendiente" || m.estado === "tipo_no_clasificado")
 
   // Categorizar pendientes según la clasificación que dio el usuario.
   // Si no clasificó → va a "sin_clasificar".
-  // Reglas por defecto si no hay clasificación previa:
-  //   - pendiente compañía → no_contraparte (lo más común)
-  //   - pendiente contraparte → pendiente_msu
+  // A missing or incompatible classification is not an explanation.
   const cat = {
     posterior_msu: [] as MovimientoResultado[],
     pendiente_msu: [] as MovimientoResultado[],
@@ -51,19 +49,12 @@ export function armarPapelConciliacion(
 
   for (const m of pendientes) {
     const status = clasificacion[m.id_unico]
-    if (status === "posterior_msu") cat.posterior_msu.push(m)
-    else if (status === "pendiente_msu") cat.pendiente_msu.push(m)
-    else if (status === "posterior_contraparte") cat.posterior_contraparte.push(m)
-    else if (status === "no_contraparte") cat.no_contraparte.push(m)
-    else if (status === "arrastre") {
-      // arrastres se tratan según lado
-      if (m.origen === "compania") cat.no_contraparte.push(m)
-      else cat.pendiente_msu.push(m)
-    } else {
-      // sin clasificar: defaults
-      if (m.origen === "compania") cat.no_contraparte.push(m)
-      else cat.pendiente_msu.push(m)
-    }
+    if (m.estado === "tipo_no_clasificado") cat.sin_clasificar.push(m)
+    else if (m.origen === "compania" && status === "posterior_msu") cat.posterior_msu.push(m)
+    else if (m.origen === "compania" && (status === "no_contraparte" || status === "arrastre")) cat.no_contraparte.push(m)
+    else if (m.origen === "contraparte" && status === "posterior_contraparte") cat.posterior_contraparte.push(m)
+    else if (m.origen === "contraparte" && (status === "pendiente_msu" || status === "arrastre")) cat.pendiente_msu.push(m)
+    else cat.sin_clasificar.push(m)
   }
 
   // Construir cada categoría con totales
@@ -112,8 +103,8 @@ export function armarPapelConciliacion(
 function agrupar(movs: MovimientoResultado[]) {
   return {
     movimientos: movs,
-    total_ars: movs.reduce((acc, m) => acc + (m.importe_ars || 0), 0),
-    total_usd: movs.reduce((acc, m) => acc + (m.importe_usd || 0), 0),
+    total_ars: movs.reduce((acc, m) => acc + (m.origen === 'compania' ? 1 : -1) * (m.importe_ars || 0), 0),
+    total_usd: movs.reduce((acc, m) => acc + (m.origen === 'compania' ? 1 : -1) * (m.importe_usd || 0), 0),
   }
 }
 

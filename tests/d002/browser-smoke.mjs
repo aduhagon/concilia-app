@@ -271,6 +271,9 @@ try {
   await waitText("Firmas registradas")
   assert.equal(await js("[...document.querySelectorAll('button')].some(e=>e.innerText.trim()==='Aprobar conciliación')"),false)
   assert.equal(read("firmas_conciliacion","conciliacion_id="+lit(id)).length,1)
+  const closureNotifications=read("notificaciones","conciliacion_id="+lit(id))
+  assert.equal(closureNotifications.length,1);assert.equal(closureNotifications[0].usuario_id,supervisor);assert.equal(closureNotifications[0].origen_id,operator)
+  console.log("D005 PASS: closure notifies only eligible independent same-group supervisor")
   console.log("BROWSER PASS: bad password denied; correct operator closure; approval not offered to operator")
 
   stage="supervisor approval"
@@ -301,6 +304,11 @@ try {
   assert.equal(read("conciliacion_historial","conciliacion_id="+lit(id)).length,3)
   assert.equal(read("audit_log","entidad_id="+lit(id)).length,4)
   assert.equal(writes.length,4);assert.ok(authCalls.some(c=>!c.success))
+  const notificationRows=read("notificaciones","conciliacion_id="+lit(id))
+  assert.equal(notificationRows.length,3)
+  assert.deepEqual(notificationRows.filter(n=>n.tipo!=="conciliacion_cerrada").map(n=>n.usuario_id),[operator,operator])
+  assert.ok(notificationRows.filter(n=>n.tipo!=="conciliacion_cerrada").every(n=>n.origen_id===supervisor))
+  console.log("D005 PASS: approval and reopening notify actual preparer; no cross-group or inactive recipients")
   console.log("BROWSER PASS: controlled reopening, previous signatures retained and displayed historical, audit and history persisted")
 } catch(e) {
   console.error("Browser smoke failed at",stage,e.message, "browser errors:",browserErrors.slice(-8))

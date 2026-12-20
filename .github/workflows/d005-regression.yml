@@ -138,7 +138,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Seed disposable browser database
-        run: psql -X -v ON_ERROR_STOP=1 -f tests/d002/browser-seed.sql
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f tests/d002/browser-seed.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/d005/notification-fixture.sql
       - name: Install locked dependencies
         run: npm ci --no-audit --no-fund
       - name: Production build and Next.js type generation

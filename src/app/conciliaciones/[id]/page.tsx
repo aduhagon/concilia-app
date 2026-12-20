@@ -292,30 +292,7 @@ export default function DetalleConciliacionPage() {
         else toast.show("No se pudo completar la transición. Actualizá la pantalla antes de reintentar.", "error")
         return
       }
-      // Critical writes are atomic on the server. Notifications remain a separate best-effort operation.
-      const nombreContraparte = c.contrapartes?.nombre ?? ""
-      const conciliadorId = (c as any).contrapartes?.conciliador_id ?? null
-      try {
-        let notificationError = null
-        if (accion === "cerrado_operativo") {
-          const result = await supabase.rpc("crear_notificaciones_cierre", {
-            p_conciliacion_id: c.id, p_operativo_id: usuarioActual.id,
-            p_operativo_nombre: usuarioActual.nombre, p_contraparte: nombreContraparte, p_periodo: c.periodo_label ?? null,
-          })
-          notificationError = result.error
-        } else if (conciliadorId) {
-          const args = { p_conciliacion_id: c.id, p_supervisor_id: usuarioActual.id,
-            p_supervisor_nombre: usuarioActual.nombre, p_contraparte: nombreContraparte,
-            p_periodo: c.periodo_label ?? null, p_conciliador_id: conciliadorId }
-          const result = accion === "aprobado"
-            ? await supabase.rpc("crear_notificacion_aprobacion", args)
-            : await supabase.rpc("crear_notificacion_reapertura", { ...args, p_motivo: motivo })
-          notificationError = result.error
-        }
-        if (notificationError) toast.show("Transición registrada; no se pudo enviar la notificación.", "error")
-      } catch {
-        toast.show("Transición registrada; no se pudo enviar la notificación.", "error")
-      }
+      // D005 notification trigger is part of the authorized database transaction.
       // Reload the authoritative state, including new signatures and history.
       window.location.reload()
     } catch {

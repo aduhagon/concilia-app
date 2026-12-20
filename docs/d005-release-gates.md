@@ -10,3 +10,5 @@ Base D004: 21f9d43a04a8d0148566dfb735342ed9e77be2aa; regression 50677954419 pass
 - P0: final dependency audit, full regression at exact candidate SHA, explicit publication authorization.
 
 Evidence: D003 performance run 50676584602, D004 run 50677954419. Main baseline 0dc8d8d09a9820a32c47305a3bec304681fdf826. D002 rollback runbook remains authoritative. Do not label candidate production ready until gates are evidenced.
+
+D005 baseline regression 50678265234 passed. Notification candidate: legacy RPC client execution revoked; direct writes revoked except recipient-scoped read flag (existing RLS); notification inserted atomically from authoritative transition history, same active group, no browser-supplied recipient. Candidate not included in D002 migration package yet; confirm other notification callers, production policy compatibility and grants, failure/rollback and full CI before release. Notification failure will roll back transition by design.

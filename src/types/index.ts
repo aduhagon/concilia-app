@@ -36,6 +36,8 @@ export type MapeoContraparte = {
   tipo: string
   comprobante: string
   importe: string
+  importe_usd?: string | null
+  importe_usd_invertir?: boolean
   moneda?: string | null
   descripcion?: string | null
   importe_a_favor_cliente?: string | null

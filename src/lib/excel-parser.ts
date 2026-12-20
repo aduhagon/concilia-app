@@ -152,6 +152,11 @@ export function normalizarContraparte(
 
       const moneda = mapeo.moneda ? parsearMoneda(f[mapeo.moneda]) : null
 
+      // Explicit USD mapping means the original amount is the ARS column.
+      // Without it, a recognized USD row uses its single amount as USD, never ARS.
+      if (mapeo.importe_usd && mapeo.importe_usd === mapeo.importe) throw new Error("Contraparte: las columnas ARS y USD deben ser distintas.")
+      const importeUsd = mapeo.importe_usd ? importeFila(f,mapeo.importe_usd,idx,"Contraparte") * (mapeo.importe_usd_invertir ? -1 : 1) : moneda === "USD" ? importe : 0
+      const importeArs = !mapeo.importe_usd && moneda === "USD" ? 0 : importe
       return {
         id_unico: `cont_${idx}`,
         origen: "contraparte" as const,
@@ -163,8 +168,8 @@ export function normalizarContraparte(
           ? String(f[mapeo.comprobante] ?? "").trim()
           : "",
         clave_calculada: null,
-        importe_ars: importe,
-        importe_usd: 0,
+        importe_ars: importeArs,
+        importe_usd: importeUsd,
         moneda,
         descripcion: mapeo.descripcion
           ? String(f[mapeo.descripcion] ?? "").trim()

@@ -665,7 +665,8 @@ export default function EditarPlantillaPage() {
             { key: "fecha", label: "Fecha", req: true },
             { key: "tipo", label: "Tipo documento", req: true },
             { key: "comprobante", label: "Nro legal del documento", req: true },
-            { key: "importe", label: "Importe", req: true, flagInvertir: "importe_invertir" },
+            { key: "importe", label: "Importe (ARS si se mapea USD aparte)", req: true, flagInvertir: "importe_invertir" },
+            { key: "importe_usd", label: "Importe USD independiente (opcional)", req: false, flagInvertir: "importe_usd_invertir" },
             { key: "moneda", label: "Moneda", req: false },
             { key: "descripcion", label: "Descripción", req: false },
           ]}

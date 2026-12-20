@@ -1,0 +1,12 @@
+# D005 — Release candidate / NO-GO
+Base D004: 21f9d43a04a8d0148566dfb735342ed9e77be2aa; regression 50677954419 passed 148 tests, isolated PG and four browser checkpoints; 12 viewport measurements without document overflow. No production changes, no main merge or deployment. Functional scope frozen.
+
+## Release gates
+- P0: exact production schema compatibility, full grants/policies/triggers/constraints and remaining privileged RPC review. Synthetic fixture is not production clone.
+- P0: verified real backup inventory and isolated restoration, agreed RPO/RTO. No destructive rollback.
+- P0: accounting acceptance with representative anonymized bilateral ledgers and independently expected outcomes; synthetic results insufficient.
+- P0: resolve residual incomplete group search ambiguity, stale inputs after import, persistent decision evidence and closure consistency; evaluate period closure RPC. No bypass of controls.
+- P1: human usability, manual, onboarding, controlled reopening edit workflow or explicit scope exclusion.
+- P0: final dependency audit, full regression at exact candidate SHA, explicit publication authorization.
+
+Evidence: D003 performance run 50676584602, D004 run 50677954419. Main baseline 0dc8d8d09a9820a32c47305a3bec304681fdf826. D002 rollback runbook remains authoritative. Do not label candidate production ready until gates are evidenced.

@@ -1,0 +1,151 @@
+name: D005 release candidate regression
+on:
+  push:
+    branches: [draft/concilia-d005-mvp]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  postgres:
+    if: github.ref == 'refs/heads/draft/concilia-d005-mvp'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: d002
+          POSTGRES_PASSWORD: synthetic-only
+          POSTGRES_DB: d002_test
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U d002 -d d002_test" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: d002
+      PGPASSWORD: synthetic-only
+      PGDATABASE: d002_test
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify isolated database and rollback
+        run: |
+          psql -X -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$ BEGIN
+            IF current_database() <> 'd002_test' OR current_setting('server_version_num')::int / 10000 <> 17 THEN
+              RAISE EXCEPTION 'Unexpected database or version';
+            END IF;
+          END $$;
+          CREATE TABLE synthetic_probe(id integer PRIMARY KEY);
+          BEGIN;
+          INSERT INTO synthetic_probe VALUES (1);
+          ROLLBACK;
+          DO $$ BEGIN
+            IF EXISTS (SELECT 1 FROM synthetic_probe) THEN RAISE EXCEPTION 'Rollback failed'; END IF;
+          END $$;
+          SELECT version();
+          SQL
+      - name: Verify invitation claim under actual PostgreSQL lock contention
+        run: bash tests/d002/invitation-concurrency.sh
+      - name: Execute identity RLS regression
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/d002/identity-fixture.sql
+      - name: Execute atomic approval model
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/d002/approval-model.sql
+      - name: Execute approved record immutability regression
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/d002/approved-guard.sql
+      - name: Execute actual-name guard regression
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/d002/real-schema-fixture.sql
+      - name: Execute service transition regression
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE d002_transition'
+          psql -X -v ON_ERROR_STOP=1 -d d002_transition -f tests/d002/transition-fixture.sql
+      - name: Execute atomic save model
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/d002/save-model.sql
+      - name: Execute concurrent save model
+        run: bash tests/d002/save-concurrency.sh
+      - name: Execute full-table save candidate regression
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE d002_save_candidate'
+          psql -X -v ON_ERROR_STOP=1 -d d002_save_candidate -f tests/d002/save-fixture.sql
+      - name: Execute concurrent full-table save and transition candidates
+        run: bash tests/d002/candidate-concurrency.sh
+      - name: Execute joint schema-shape integration
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE d002_schema_integration'
+          psql -X -v ON_ERROR_STOP=1 -d d002_schema_integration -f tests/d002/schema-integration.sql
+      - name: Test direct grants, claims escalation and trusted onboarding
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE d002_access'
+          # browser-seed explicitly requires this database name; run in fresh cluster database after renaming existing integration DB.
+          psql -X -v ON_ERROR_STOP=1 -c 'ALTER DATABASE d002_schema_integration RENAME TO d002_schema_saved'
+          psql -X -v ON_ERROR_STOP=1 -c 'ALTER DATABASE d002_access RENAME TO d002_schema_integration'
+          psql -X -v ON_ERROR_STOP=1 -d d002_schema_integration -f tests/d002/access-fixture.sql
+          psql -X -v ON_ERROR_STOP=1 -c 'ALTER DATABASE d002_schema_integration RENAME TO d002_access'
+          psql -X -v ON_ERROR_STOP=1 -c 'ALTER DATABASE d002_schema_saved RENAME TO d002_schema_integration'
+      - name: Rehearse combined SQL transaction and precommit rollback
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'ALTER DATABASE d002_schema_integration RENAME TO d002_schema_saved'
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE d002_schema_integration'
+          psql -X -v ON_ERROR_STOP=1 -d d002_schema_integration -f tests/d002/migration-rehearsal.sql
+          psql -X -v ON_ERROR_STOP=1 -c 'ALTER DATABASE d002_schema_integration RENAME TO d002_rehearsal'
+          psql -X -v ON_ERROR_STOP=1 -c 'ALTER DATABASE d002_schema_saved RENAME TO d002_schema_integration'
+      - name: Rehearse postcommit containment without discarding new records
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'ALTER DATABASE d002_schema_integration RENAME TO d002_schema_saved'
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE d002_schema_integration'
+          psql -X -v ON_ERROR_STOP=1 -d d002_schema_integration -f tests/d002/postcommit-rehearsal.sql
+          psql -X -v ON_ERROR_STOP=1 -c 'ALTER DATABASE d002_schema_integration RENAME TO d002_postcommit'
+          psql -X -v ON_ERROR_STOP=1 -c 'ALTER DATABASE d002_schema_saved RENAME TO d002_schema_integration'
+      - name: Restore synthetic reconciliation backup into separate database
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE d002_schema_restore'
+          archive="$(mktemp)"
+          trap 'rm -f "$archive"' EXIT
+          docker exec "$POSTGRES_CONTAINER" pg_dump -U d002 -Fc d002_schema_integration > "$archive"
+          docker exec -i "$POSTGRES_CONTAINER" pg_restore -U d002 --exit-on-error -d d002_schema_restore < "$archive"
+          psql -X -v ON_ERROR_STOP=1 -d d002_schema_restore -f tests/d002/schema-restore.sql
+  application:
+    if: github.ref == 'refs/heads/draft/concilia-d005-mvp'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: d002
+          POSTGRES_PASSWORD: synthetic-only
+          POSTGRES_DB: d002_schema_integration
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U d002 -d d002_schema_integration" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: d002
+      PGPASSWORD: synthetic-only
+      PGDATABASE: d002_schema_integration
+      NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: synthetic-browser-anon
+      SUPABASE_SERVICE_ROLE_KEY: synthetic-browser-service
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Seed disposable browser database
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/d002/browser-seed.sql
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Production build and Next.js type generation
+        run: npm run build
+      - name: Typecheck
+        run: npx --no-install tsc --noEmit
+      - name: Existing unit regression
+        run: npm test
+      - name: Exercise Chromium and real SQL candidates through isolated HTTP fixture
+        run: node tests/d002/browser-smoke.mjs

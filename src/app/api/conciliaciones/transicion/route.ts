@@ -23,13 +23,14 @@ export async function POST(req: NextRequest) {
     if (error || !user?.email) return NextResponse.json({error:"Sesión inválida"},{status:401})
     const verified = await auth.auth.signInWithPassword({email:user.email,password})
     if (verified.error || verified.data.user?.id !== user.id)
-      return NextResponse.json({error:"Credenciales inválidas"},{status:403})
+      return NextResponse.json({error:"Credenciales inválidas",code:"CREDENTIALS"},{status:403})
     // Service-only RPC must independently validate actor, group, state and segregation.
     const db = createClient(url,service,options)
     const result = await db.rpc("d002_transicion_conciliacion",{
       p_id:id,p_actor:user.id,p_accion:accion,p_observacion:observacion
     })
-    if (result.error) return NextResponse.json({error:"No se pudo completar la transición"},{status:409})
+    if (result.error) return NextResponse.json({error:"No se pudo completar la transición"},
+      {status:result.error.code==="42501"?403:409})
     return NextResponse.json({ok:true})
   } catch {
     return NextResponse.json({error:"No se pudo procesar la solicitud"},{status:400})

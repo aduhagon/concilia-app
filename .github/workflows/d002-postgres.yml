@@ -73,6 +73,17 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE d002_schema_integration'
           psql -X -v ON_ERROR_STOP=1 -d d002_schema_integration -f tests/d002/schema-integration.sql
+      - name: Restore synthetic reconciliation backup into separate database
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE d002_schema_restore'
+          archive="$(mktemp)"
+          trap 'rm -f "$archive"' EXIT
+          docker exec "$POSTGRES_CONTAINER" pg_dump -U d002 -Fc d002_schema_integration > "$archive"
+          docker exec -i "$POSTGRES_CONTAINER" pg_restore -U d002 --exit-on-error -d d002_schema_restore < "$archive"
+          psql -X -v ON_ERROR_STOP=1 -d d002_schema_restore -f tests/d002/schema-restore.sql
   application:
     if: github.ref == 'refs/heads/draft/concilia-d002-seguridad'
     runs-on: ubuntu-latest

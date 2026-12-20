@@ -1,0 +1,48 @@
+name: D002 Next 16 compatibility candidate
+on:
+  push:
+    branches: [draft/concilia-d002-seguridad]
+    paths: ['.github/workflows/d002-next-upgrade.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  candidate:
+    if: github.ref == 'refs/heads/draft/concilia-d002-seguridad'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: synthetic-browser-anon
+      SUPABASE_SERVICE_ROLE_KEY: synthetic-browser-service
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Generate pinned framework upgrade candidate
+        run: |
+          npm install --package-lock-only --ignore-scripts --save-exact next@16.5.3 react@19 react-dom@19
+          npm install --package-lock-only --ignore-scripts --save-dev --save-exact eslint-config-next@16.5.3 @types/react@19 @types/react-dom@19 eslint@9
+          npm ci --no-audit --no-fund
+          npm ls next react react-dom eslint-config-next --depth=0
+      - name: Record exact candidate manifest and lock delta
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs'
+          import {execFileSync} from 'node:child_process'
+          const old=JSON.parse(execFileSync('git',['show','HEAD:package-lock.json'],{encoding:'utf8'}))
+          const now=JSON.parse(fs.readFileSync('package-lock.json','utf8'))
+          const delta={manifest:JSON.parse(fs.readFileSync('package.json','utf8')),root:Object.fromEntries(Object.entries(now).filter(([k])=>k!=='packages')),removed:Object.keys(old.packages).filter(k=>!(k in now.packages)),changed:Object.fromEntries(Object.entries(now.packages).filter(([k,v])=>JSON.stringify(v)!==JSON.stringify(old.packages[k])))}
+          const encoded=Buffer.from(JSON.stringify(delta)).toString('base64')
+          for(let i=0;i<encoded.length;i+=3000)console.log('LOCK_DELTA_'+String(i/3000).padStart(4,'0')+' '+encoded.slice(i,i+3000))
+          JS
+      - name: Audit candidate production tree
+        run: npm audit --omit=dev --json
+        continue-on-error: true
+      - name: Compatibility build
+        run: npm run build -- --webpack
+      - name: Typecheck
+        run: npx --no-install tsc --noEmit
+      - name: Unit regression
+        run: npm test

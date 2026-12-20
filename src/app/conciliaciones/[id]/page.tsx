@@ -4,6 +4,7 @@ export const dynamic = "force-dynamic"
 
 import { useEffect, useState, useRef } from "react"
 import { currentSignature, transitionPermissions } from "@/lib/d002-transition-ui"
+import { controlGuardado, siguienteAccion, esExcepcion, importeInformado } from "@/lib/d004-revision"
 import { useParams } from "next/navigation"
 import Link from "next/link"
 import { supabase } from "@/lib/supabase-client"
@@ -71,7 +72,8 @@ type MovGuardado = {
 export default function DetalleConciliacionPage() {
   const params = useParams<{ id: string }>()
   const [c, setC] = useState<Conciliacion | null>(null)
-  const [pendientes, setPendientes] = useState<MovGuardado[]>([])
+  const [movimientosGuardados, setMovimientosGuardados] = useState<MovGuardado[]>([])
+  const [lecturaCompleta, setLecturaCompleta] = useState(false)
   const [loading, setLoading] = useState(true)
   const [historial, setHistorial] = useState<HistorialItem[]>([])
   const [usuarioActual, setUsuarioActual] = useState<{ id: string; rol: string; nombre: string; grupo_id: string; activo: boolean; primer_login: boolean } | null>(null)
@@ -131,7 +133,7 @@ export default function DetalleConciliacionPage() {
         .eq("id", params.id)
         .single()
 
-      const { data: movs } = await supabase
+      const { data: movs, error: errorMovs } = await supabase
         .from("movimientos")
         .select("*")
         .eq("conciliacion_id", params.id)
@@ -236,7 +238,8 @@ export default function DetalleConciliacionPage() {
       }
 
       setC(cab as unknown as Conciliacion)
-      setPendientes((movs ?? []) as unknown as MovGuardado[])
+      setMovimientosGuardados((movs ?? []) as unknown as MovGuardado[])
+      setLecturaCompleta(!errorMovs && Array.isArray(movs) && movs.length < 1000)
       setHistorial((hist ?? []) as unknown as HistorialItem[])
       setClavesAnteriores(clavesAnteriores)
 
@@ -368,7 +371,7 @@ export default function DetalleConciliacionPage() {
       color: "bg-ok-light border-ok/30",
       iconColor: "text-ok",
       titulo: "Conciliación cerrada y firmada",
-      mensaje: "Quedó registrada con tu firma digital. El supervisor debe revisarla y aprobarla para dar el proceso por finalizado.",
+      mensaje: "Quedó registrada con tu confirmación electrónica autenticada. El supervisor debe revisarla y aprobarla para dar el proceso por finalizado.",
       cta: null,
       ctaLabel: null,
     },
@@ -376,7 +379,7 @@ export default function DetalleConciliacionPage() {
       color: "bg-ok-light border-ok/30",
       iconColor: "text-ok",
       titulo: "Conciliación aprobada",
-      mensaje: "Fue aprobada con tu firma digital. El proceso de este período está completo.",
+      mensaje: "Fue aprobada con tu confirmación electrónica autenticada. El proceso de este período está completo.",
       cta: "/supervisor",
       ctaLabel: "Volver al tablero →",
     },
@@ -384,15 +387,18 @@ export default function DetalleConciliacionPage() {
       color: "bg-warn-light border-warn/30",
       iconColor: "text-warn",
       titulo: "Conciliación reabierta",
-      mensaje: "El operativo puede volver a modificarla. Cuando esté lista, deberá cerrarla nuevamente para que la apruebes.",
+      mensaje: "El ciclo anterior queda histórico. La edición de una conciliación reabierta aún no está habilitada en esta versión.",
       cta: null,
       ctaLabel: null,
     },
   }
 
+  const pendientes = movimientosGuardados.filter(esExcepcion)
   const grupos = agruparPorStatus(pendientes)
-  const dif = c.diferencia_final_ars ?? 0
-  const ok = Math.abs(dif) < 1
+  const control = controlGuardado(c,movimientosGuardados,lecturaCompleta)
+  const dif = control.ars
+  const ok = control.ok
+  const proxima = siguienteAccion(usuarioActual,c)
   const cierreVigente = currentSignature(firmas, c, "cierre_operativo")
   const aprobacionVigente = currentSignature(firmas, c, "aprobacion_supervisor")
   const nombreCierre = cierreVigente?.usuario_nombre ?? (!c.reabierto_fecha && ["cerrado_operativo","aprobado"].includes(c.estado) ? c.firmado_por : null) ?? "—"
@@ -547,16 +553,17 @@ export default function DetalleConciliacionPage() {
       }
 
       if (firmas.length > 0) {
-        texto("FIRMAS DIGITALES (HASH DE VERIFICACIÓN)", margin, y, 6.5, true, [80, 130, 100])
+        texto("CONFIRMACIONES ELECTRÓNICAS (HASH DE INTEGRIDAD)", margin, y, 6.5, true, [80, 130, 100])
         y += 5
         for (const f of firmas) {
-          const labelFirma = f.tipo_firma === "cierre_operativo" ? "Cierre" : "Aprobación"
+          const labelFirma = (f.tipo_firma === "cierre_operativo" ? "Cierre" : "Aprobación") + (f === cierreVigente || f === aprobacionVigente ? " vigente" : " histórico")
           doc.setFontSize(6.5)
           doc.setFont("helvetica", "normal")
           doc.setTextColor(80, 80, 80)
           doc.text(`${labelFirma} (${f.usuario_nombre ?? "Usuario"}):`, margin, y)
           doc.setFont("courier", "normal")
-          doc.text(f.hash_contenido, margin + 35, y)
+          y += 4
+          doc.text(f.hash_contenido, margin, y)
           y += 4
         }
         y += 4
@@ -576,7 +583,7 @@ export default function DetalleConciliacionPage() {
       lineaH(y, grisClarito, 0.2)
       y += 5
 
-      function filaSaldo(label: string, usd: number, ars: number, resaltar = false) {
+      function filaSaldo(label: string, usd: number | null, ars: number | null, resaltar = false) {
         if (resaltar) {
           doc.setFillColor(255, 243, 199)
           doc.rect(margin, y - 3.5, W - margin * 2, 7, "F")
@@ -585,16 +592,16 @@ export default function DetalleConciliacionPage() {
         doc.setFont("helvetica", resaltar ? "bold" : "normal")
         doc.setFontSize(8.5)
         doc.setTextColor(...(resaltar ? [180, 100, 0] as [number,number,number] : [40,40,40] as [number,number,number]))
-        doc.text(usd.toLocaleString("es-AR", { minimumFractionDigits: 2 }), xUSD, y, { align: "right" })
-        doc.text(ars.toLocaleString("es-AR", { minimumFractionDigits: 2 }), xARS, y, { align: "right" })
+        doc.text(importeInformado(usd), xUSD, y, { align: "right" })
+        doc.text(importeInformado(ars), xARS, y, { align: "right" })
         y += 7
       }
 
-      filaSaldo("Saldo s/Gestión (compañía)", c.saldo_final_compania_usd ?? 0, c.saldo_final_compania_ars ?? 0)
-      filaSaldo("Saldo s/Contraparte", c.saldo_final_contraparte_usd ?? 0, c.saldo_final_contraparte_ars ?? 0)
+      filaSaldo("Saldo s/Gestión (compañía)", c.saldo_final_compania_usd, c.saldo_final_compania_ars)
+      filaSaldo("Saldo s/Contraparte", c.saldo_final_contraparte_usd, c.saldo_final_contraparte_ars)
       lineaH(y - 2, grisClarito, 0.2)
-      const difArs = (c.saldo_final_compania_ars ?? 0) - (c.saldo_final_contraparte_ars ?? 0)
-      const difUsd = (c.saldo_final_compania_usd ?? 0) - (c.saldo_final_contraparte_usd ?? 0)
+      const difArs = control.totalArs
+      const difUsd = control.totalUsd
       filaSaldo("Diferencia final", difUsd, difArs, true)
 
       y += 4
@@ -723,7 +730,7 @@ export default function DetalleConciliacionPage() {
             </span>
             <div className={`badge ${ok ? "badge-ok" : "badge-warn"} text-xs`}>
               {ok ? <CheckCircle2 size={12} /> : <AlertCircle size={12} />}
-              {ok ? "Sin diferencia" : "Con diferencia"}
+              {ok ? "Control consistente" : "Control por revisar"}
             </div>
             <button
               onClick={generarPDF}
@@ -737,6 +744,12 @@ export default function DetalleConciliacionPage() {
         </div>
       </div>
 
+      <section className="card space-y-2" aria-label="Próxima acción">
+        <div className="text-xs text-ink-500 uppercase">Próxima acción</div>
+        <div className="font-semibold">{proxima}</div>
+        <p className="text-xs text-ink-600">El control monetario es informativo. La autorización del servidor y la revisión independiente siguen siendo obligatorias.</p>
+        {!control.completo && <p className="text-xs text-warn">Evidencia de saldos o movimientos incompleta: no se puede afirmar que la diferencia esté explicada.</p>}
+      </section>
       {/* ── NUEVO: Banner de diferencia con CTA ── */}
       {!ok && (
         <div className="card border-warn/30 bg-warn-light/40 flex items-start justify-between gap-4">
@@ -744,11 +757,11 @@ export default function DetalleConciliacionPage() {
             <AlertCircle size={16} className="text-warn flex-shrink-0 mt-0.5" />
             <div>
               <div className="text-sm font-semibold text-warn">
-                Diferencia sin explicar: {Math.abs(dif).toLocaleString("es-AR", { minimumFractionDigits: 2 })} ARS
+                Control pendiente · ARS {importeInformado(dif)} / USD {importeInformado(control.usd)}
               </div>
               <div className="text-xs text-ink-600 mt-0.5">
                 {pendientes.length > 0
-                  ? `${pendientes.length} comprobante${pendientes.length !== 1 ? "s" : ""} pendiente${pendientes.length !== 1 ? "s" : ""} sin conciliar. Revisá la composición de la diferencia para entender el origen.`
+                  ? `${pendientes.length} movimiento${pendientes.length !== 1 ? "s" : ""} con excepción. Revisá la composición de la diferencia para entender el origen.`
                   : "La diferencia entre saldos no está explicada por pendientes ni ajustes."}
               </div>
             </div>
@@ -786,14 +799,14 @@ export default function DetalleConciliacionPage() {
             </tr>
           </thead>
           <tbody>
-            <FilaSaldo label="Saldo s/Gestión (compañía)" usd={c.saldo_final_compania_usd ?? 0} ars={c.saldo_final_compania_ars ?? 0} />
+            <FilaSaldo label="Saldo s/Gestión (compañía)" usd={c.saldo_final_compania_usd} ars={c.saldo_final_compania_ars} />
             <FilaSaldo
               label="Diferencia"
-              usd={(c.saldo_final_compania_usd ?? 0) - (c.saldo_final_contraparte_usd ?? 0)}
-              ars={(c.saldo_final_compania_ars ?? 0) - (c.saldo_final_contraparte_ars ?? 0)}
+              usd={control.totalUsd}
+              ars={control.totalArs}
               dif
             />
-            <FilaSaldo label="Saldo s/Contraparte" usd={c.saldo_final_contraparte_usd ?? 0} ars={c.saldo_final_contraparte_ars ?? 0} />
+            <FilaSaldo label="Saldo s/Contraparte" usd={c.saldo_final_contraparte_usd} ars={c.saldo_final_contraparte_ars} />
           </tbody>
         </table>
       </div>
@@ -903,8 +916,8 @@ export default function DetalleConciliacionPage() {
                     <td className="px-2 py-1">{a.fecha}</td>
                     <td className="px-2 py-1">{a.concepto}</td>
                     <td className="px-2 py-1 font-mono">{a.comprobante ?? ""}</td>
-                    <td className="px-2 py-1 num text-right">{a.importe_usd.toLocaleString("es-AR", { minimumFractionDigits: 2 })}</td>
-                    <td className="px-2 py-1 num text-right">{a.importe_ars.toLocaleString("es-AR", { minimumFractionDigits: 2 })}</td>
+                    <td className="px-2 py-1 num text-right">{a.importe_importeInformado(usd)}</td>
+                    <td className="px-2 py-1 num text-right">{a.importe_importeInformado(ars)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -923,7 +936,7 @@ export default function DetalleConciliacionPage() {
               Control de diferencia
             </span>
             <span className={`num ${ok ? "text-accent" : "text-amber-700"}`}>
-              {dif.toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              ARS {importeInformado(dif)} / USD {importeInformado(control.usd)}
             </span>
           </div>
         </div>
@@ -1004,8 +1017,8 @@ export default function DetalleConciliacionPage() {
 
                   <div className="mt-2 flex items-center justify-between text-2xs">
                     <span className="text-ink-500">Diferencia:</span>
-                    <span className={`font-mono font-semibold ${Math.abs(Number(ma.diferencia_ars)) < 1 ? "text-ok" : "text-warn"}`}>
-                      {Math.abs(Number(ma.diferencia_ars)) < 1 ? "✓ Match exacto" : `${fmtNum(Number(ma.diferencia_ars))} ARS`}
+                    <span className={`font-mono font-semibold ${Math.abs(Number(ma.diferencia_ars)) < 0.01 && Math.abs(Number(ma.diferencia_usd)) < 0.01 ? "text-ok" : "text-warn"}`}>
+                      {Math.abs(Number(ma.diferencia_ars)) < 1 ? "✓ Match exacto" : `${fmtNum(Number(ma.diferencia_ars))} ARS / ${fmtNum(Number(ma.diferencia_usd))} USD`}
                     </span>
                   </div>
                 </div>
@@ -1151,7 +1164,7 @@ export default function DetalleConciliacionPage() {
         <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-xl p-6 max-w-md w-full shadow-xl space-y-4">
             <div className="text-base font-semibold flex items-center gap-2">
-              <Shield size={16} className="text-accent" /> Cerrar conciliación con firma digital
+              <Shield size={16} className="text-accent" /> Cerrar conciliación con confirmación electrónica autenticada
             </div>
             <p className="text-sm text-ink-600">Una vez cerrada, ningún operativo podrá modificarla. Quedará registrado tu nombre, fecha y un hash criptográfico del contenido para verificar que no se altere.</p>
             <div>
@@ -1187,7 +1200,7 @@ export default function DetalleConciliacionPage() {
         <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-xl p-6 max-w-md w-full shadow-xl space-y-4">
             <div className="text-base font-semibold flex items-center gap-2">
-              <Shield size={16} className="text-ok" /> Aprobar con firma digital
+              <Shield size={16} className="text-ok" /> Aprobar con confirmación electrónica autenticada
             </div>
             <p className="text-sm text-ink-600">Al aprobar, la conciliación queda firmada con tu nombre, fecha y un hash criptográfico que permite verificar la integridad del contenido aprobado.</p>
             <div>
@@ -1223,7 +1236,7 @@ export default function DetalleConciliacionPage() {
         <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-xl p-6 max-w-md w-full shadow-xl space-y-4">
             <div className="text-base font-semibold">Reabrir conciliación</div>
-            <p className="text-sm text-ink-600">La reapertura queda registrada en el log. Podés modificarla y volver a cerrarla.</p>
+            <p className="text-sm text-ink-600">La reapertura queda registrada en el historial. La edición posterior todavía no está habilitada en esta versión.</p>
             <div>
               <label className="label">Causa de reapertura *</label>
               <div className="grid grid-cols-2 gap-2 mt-1">
@@ -1350,13 +1363,13 @@ function Dato({ label, valor, icon }: { label: string; valor?: string | null; ic
   )
 }
 
-function FilaSaldo({ label, usd, ars, dif }: { label: string; usd: number; ars: number; dif?: boolean }) {
+function FilaSaldo({ label, usd, ars, dif }: { label: string; usd: number | null; ars: number | null; dif?: boolean }) {
   const cls = dif ? "text-amber-700 font-medium" : "text-ink-900"
   return (
     <tr className="border-b border-ink-100">
       <td className={`py-2 ${cls}`}>{label}</td>
-      <td className={`py-2 num text-right ${cls}`}>{usd.toLocaleString("es-AR", { minimumFractionDigits: 2 })}</td>
-      <td className={`py-2 num text-right ${cls}`}>{ars.toLocaleString("es-AR", { minimumFractionDigits: 2 })}</td>
+      <td className={`py-2 num text-right ${cls}`}>{importeInformado(usd)}</td>
+      <td className={`py-2 num text-right ${cls}`}>{importeInformado(ars)}</td>
     </tr>
   )
 }

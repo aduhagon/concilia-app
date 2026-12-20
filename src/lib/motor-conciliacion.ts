@@ -201,23 +201,29 @@ function matchPorClave(compania:MovimientoResultado[],contraparte:MovimientoResu
 function matchPorImporteFecha(compania:MovimientoResultado[],contraparte:MovimientoResultado[],ventanaDias:number,tolerancia:number,decisiones:DecisionMotor[]) {
   if (!Number.isFinite(tolerancia)||tolerancia<0||!Number.isFinite(ventanaDias)||ventanaDias<0) return
   const distance=(a:MovimientoResultado,b:MovimientoResultado)=>a.fecha&&b.fecha?Math.abs(a.fecha.getTime()-b.fecha.getTime())/86400000:Infinity
-  // Sort only once per side. A binary range search limits the candidates to
-  // amounts within tolerance; the original exact currency/date guards remain.
-  const index=(rows:MovimientoResultado[])=>rows.filter(r=>Number.isFinite(r.importe_ars)).sort((a,b)=>a.importe_ars-b.importe_ars)
+  // Index both monetary dimensions. USD-only ledgers otherwise share ARS=0.
+  type Dimension="importe_ars"|"importe_usd"
+  const index=(rows:MovimientoResultado[])=>{
+    const valid=rows.filter(r=>Number.isFinite(r.importe_ars)&&Number.isFinite(r.importe_usd))
+    return {importe_ars:[...valid].sort((a,b)=>a.importe_ars-b.importe_ars),importe_usd:[...valid].sort((a,b)=>a.importe_usd-b.importe_usd)}
+  }
   const left=index(compania),right=index(contraparte)
-  const lower=(rows:MovimientoResultado[],value:number)=>{
+  const bound=(rows:MovimientoResultado[],key:Dimension,value:number,upper:boolean)=>{
     let lo=0,hi=rows.length
-    while(lo<hi){const mid=lo+Math.floor((hi-lo)/2);if(rows[mid].importe_ars<value)lo=mid+1;else hi=mid}
+    while(lo<hi){const mid=lo+Math.floor((hi-lo)/2);if(rows[mid][key]<value||(upper&&rows[mid][key]===value))lo=mid+1;else hi=mid}
     return lo
   }
-  const nearest=(a:MovimientoResultado,others:MovimientoResultado[])=>{
+  const range=(a:MovimientoResultado,others:ReturnType<typeof index>,key:Dimension,tol:number)=>{
+    const rows=others[key],value=a[key],margin=Number.EPSILON*Math.max(1,Math.abs(value),tol)*4
+    return {rows,lo:bound(rows,key,value-tol-margin,false),hi:bound(rows,key,value+tol+margin,true)}
+  }
+  const nearest=(a:MovimientoResultado,others:ReturnType<typeof index>)=>{
     let one:MovimientoResultado|null=null,count=0,dist=Infinity,ties=0
-    if(!Number.isFinite(a.importe_ars))return {one,count,dist}
-    // A tiny floating-point margin only widens the index window. The
-    // original tolerance comparison still decides actual eligibility.
-    const margin=Number.EPSILON*Math.max(1,Math.abs(a.importe_ars),tolerancia)*4
-    for(let i=lower(others,a.importe_ars-tolerancia-margin);i<others.length&&others[i].importe_ars<=a.importe_ars+tolerancia+margin;i++){
-      const b=others[i],d=distance(a,b)
+    if(!Number.isFinite(a.importe_ars)||!Number.isFinite(a.importe_usd))return {one,count,dist}
+    const ars=range(a,others,"importe_ars",tolerancia),usd=range(a,others,"importe_usd",0.01)
+    const selected=ars.hi-ars.lo<=usd.hi-usd.lo?ars:usd
+    for(let i=selected.lo;i<selected.hi;i++){
+      const b=selected.rows[i],d=distance(a,b)
       if(!Number.isFinite(d)||d>ventanaDias||!importesExactos(a,b,tolerancia))continue
       count++
       if(d<dist){one=b;dist=d;ties=1}

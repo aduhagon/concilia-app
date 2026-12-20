@@ -23,3 +23,21 @@ describe("D003 performance and correctness",()=>{
   console.log("D003 PERF collisions rows=1000 pairs=0 ms="+(performance.now()-start).toFixed(1))
  },30000)
 })
+
+describe("D003 independent USD performance",()=>{
+ it("preserves 50000 USD-only movements despite identical ARS zero",()=>{
+  const n=50000
+  const usd=(i:number,side:"compania"|"contraparte"):MovimientoNorm=>({...row(i,side,0),importe_usd:100+10*i,moneda:"USD"})
+  const rows=Array.from({length:n/2},(_,i)=>[usd(i,"compania"),usd(i,"contraparte")]).flat()
+  const start=performance.now(),r=conciliar(rows,config),elapsed=performance.now()-start
+  expect(r.movimientos).toHaveLength(n);expect(r.decisiones).toHaveLength(n/2)
+  expect(r.decisiones.every(d=>d.mov_compania_id_unico.split("_")[1]===d.mov_contraparte_id_unico.split("_")[1])).toBe(true)
+  expect(new Set(r.decisiones.flatMap(d=>[d.mov_compania_id_unico,d.mov_contraparte_id_unico])).size).toBe(n)
+  console.log("D003 PERF USD-only rows="+n+" pairs="+r.decisiones.length+" ms="+elapsed.toFixed(1))
+ },30000)
+ it("does not ignore the second currency when using the narrower index",()=>{
+  const usd=(i:number,side:"compania"|"contraparte",ars:number,amount:number):MovimientoNorm=>({...row(i,side,ars),importe_usd:amount,moneda:"USD"})
+  const r=conciliar([usd(1,"compania",100,10),usd(1,"contraparte",101,10),usd(2,"contraparte",100,11)],config)
+  expect(r.decisiones).toHaveLength(0)
+ })
+})

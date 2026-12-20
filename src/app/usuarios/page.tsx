@@ -163,13 +163,14 @@ export default function UsuariosPage() {
         return
       }
 
-      const token = Math.random().toString(36).substring(2) + Date.now().toString(36)
+      const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2,"0")).join("")
       const expira = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString()
 
       const { error: invError } = await supabase
         .from("invitaciones")
         .insert({
           grupo_id: grupoId,
+          creado_por: usuarioActual?.id,
           email: form.email.trim().toLowerCase(),
           nombre: form.nombre.trim(),
           rol: form.rol,
@@ -206,16 +207,18 @@ export default function UsuariosPage() {
       alert("No se pudo determinar el grupo de trabajo. Recargá la página.")
       return
     }
-    const token = Math.random().toString(36).substring(2) + Date.now().toString(36)
+    const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2,"0")).join("")
     const expira = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString()
 
-    await supabase.from("invitaciones")
+    const {error: revokeError} = await supabase.from("invitaciones")
       .update({ usado: true })
       .eq("email", u.email)
       .eq("usado", false)
+    if(revokeError){alert("No se pudo revocar la invitación anterior.");return}
 
-    await supabase.from("invitaciones").insert({
+    const {error: inviteError} = await supabase.from("invitaciones").insert({
       grupo_id: grupoId,
+      creado_por: usuarioActual?.id,
       email: u.email,
       nombre: u.nombre,
       rol: u.rol,
@@ -224,6 +227,7 @@ export default function UsuariosPage() {
       usado: false,
     })
 
+    if(inviteError){alert("No se pudo crear la nueva invitación.");return}
     const link = `${window.location.origin}/activar?token=${token}`
     alert(`Nuevo link de activación (válido 48hs):\n\n${link}`)
   }
@@ -325,7 +329,7 @@ export default function UsuariosPage() {
               <label className="label">Rol *</label>
               <div className="flex gap-2">
                 {(esAdmin
-                  ? ["operativo", "supervisor", "admin"]
+                  ? ["operativo", "supervisor"]
                   : ["operativo"]
                 ).map(r => (
                   <button

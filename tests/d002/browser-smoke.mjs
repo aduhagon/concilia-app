@@ -5,7 +5,7 @@ import { writeFileSync } from "node:fs"
 // No real accounts, production credentials, network endpoints, or persistent deployment.
 import { createServer } from "node:http"
 import { spawn, execFileSync } from "node:child_process"
-import { mkdtempSync, readFileSync, existsSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, existsSync, rmSync, readdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createHash } from "node:crypto"
@@ -316,6 +316,18 @@ try {
   assert.ok(notificationRows.filter(n=>n.tipo!=="conciliacion_cerrada").every(n=>n.origen_id===supervisor))
   console.log("D005 PASS: approval and reopening notify actual preparer; no cross-group or inactive recipients")
   console.log("BROWSER PASS: controlled reopening, previous signatures retained and displayed historical, audit and history persisted")
+  stage="saved historical signature PDF export"
+  await cdp("Page.setDownloadBehavior",{behavior:"allow",downloadPath:tmp})
+  await click("Descargar PDF")
+  const reportFile=await waitFor(()=>readdirSync(tmp).find(name=>name.endsWith(".pdf")),"saved summary PDF download")
+  const pdf=readFileSync(join(tmp,reportFile))
+  assert.equal(pdf.subarray(0,4).toString(),"%PDF")
+  const content=pdf.toString("latin1")
+  assert.ok(content.includes("REABIERTA"),"PDF reflects reopened state")
+  assert.ok(content.includes("Residual por explicar"),"PDF includes residual disclosure")
+  for(const f of read("firmas_conciliacion","conciliacion_id="+lit(id)))assert.ok(content.includes(f.hash_contenido),"PDF retains historical signature hash")
+  assert.equal(writes.length,4,"PDF is read-only")
+  console.log("D005 PASS: synthetic saved PDF download, reopened state, residual and historical hashes, no writes")
 } catch(e) {
   console.error("Browser smoke failed at",stage,e.message, "browser errors:",browserErrors.slice(-8))
   if(inspectPage) { try{console.error("Synthetic page:",await inspectPage())}catch{} }

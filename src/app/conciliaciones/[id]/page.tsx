@@ -382,7 +382,7 @@ export default function DetalleConciliacionPage() {
   const nombreAprobacion = aprobacionVigente?.usuario_nombre ?? (!c.reabierto_fecha && c.estado === "aprobado" && c.aprobado_por && !/^[0-9a-f-]{36}$/i.test(c.aprobado_por) ? c.aprobado_por : null) ?? "—"
 
   async function generarPDF() {
-    if (!c) return
+    if (!c || !lecturaCompleta || generandoPDF) return
     setGenerandoPDF(true)
     try {
       const { jsPDF } = await import("jspdf")
@@ -445,14 +445,14 @@ export default function DetalleConciliacionPage() {
           canvas.getContext("2d")!.drawImage(img, 0, 0)
           doc.addImage(canvas.toDataURL("image/png"), "PNG", margin, 6, 20, 20)
           texto(grupoConfig.nombre_display ?? "Concilia", margin + 23, 13, 13, true, [255,255,255])
-          texto("Conciliación de cuentas corrientes", margin + 23, 19, 8, false, [180,200,225])
+          texto("Resumen de conciliación de cuentas corrientes", margin + 23, 19, 8, false, [180,200,225])
         } catch {
           texto(grupoConfig.nombre_display ?? "CONCILIA", margin, 13, 14, true, [255,255,255])
-          texto("Conciliación de cuentas corrientes", margin, 20, 8, false, [180,200,225])
+          texto("Resumen de conciliación de cuentas corrientes", margin, 20, 8, false, [180,200,225])
         }
       } else {
         texto(grupoConfig.nombre_display ?? "CONCILIA", margin, 13, 14, true, [255,255,255])
-        texto("Conciliación de cuentas corrientes", margin, 20, 8, false, [180,200,225])
+        texto("Resumen de conciliación de cuentas corrientes", margin, 20, 8, false, [180,200,225])
       }
 
       texto(`N° ${c.id.substring(0,8).toUpperCase()}`, colDerecha, 12, 8, false, [200,215,235], "right")
@@ -533,6 +533,7 @@ export default function DetalleConciliacionPage() {
         texto("CONFIRMACIONES ELECTRÓNICAS (HASH DE INTEGRIDAD)", margin, y, 6.5, true, [80, 130, 100])
         y += 5
         for (const f of firmas) {
+          if (y > 265) { doc.addPage(); y = 20 }
           const labelFirma = (f.tipo_firma === "cierre_operativo" ? "Cierre" : "Aprobación") + (f === cierreVigente || f === aprobacionVigente ? " vigente" : " histórico")
           doc.setFontSize(6.5)
           doc.setFont("helvetica", "normal")
@@ -546,6 +547,7 @@ export default function DetalleConciliacionPage() {
         y += 4
       }
 
+      if (y > 220) { doc.addPage(); y = 20 }
       lineaH(y, colorPrimario, 0.6)
       y += 5
       texto("SALDOS", margin, y, 8, true, colorPrimario)
@@ -580,6 +582,13 @@ export default function DetalleConciliacionPage() {
       const difArs = control.totalArs
       const difUsd = control.totalUsd
       filaSaldo("Diferencia final", difUsd, difArs, true)
+      filaSaldo("Residual por explicar", control.usd, control.ars, true)
+      if (!control.completo) {
+        texto("Evidencia de saldos o movimientos incompleta.", margin, y, 8, true, naranja)
+        y += 5
+      }
+      texto("Resumen: detalle limitado a 20 comprobantes por categoría.", margin, y, 7, false, gris)
+      y += 5
 
       y += 4
       lineaH(y, colorPrimario, 0.6)
@@ -711,7 +720,8 @@ export default function DetalleConciliacionPage() {
             </div>
             <button
               onClick={generarPDF}
-              disabled={generandoPDF}
+              disabled={generandoPDF || !lecturaCompleta}
+              title={!lecturaCompleta ? "No se puede emitir el PDF con una lectura incompleta de movimientos" : undefined}
               className="btn btn-secondary flex items-center gap-1.5 text-xs disabled:opacity-40"
             >
               <Printer size={13} />

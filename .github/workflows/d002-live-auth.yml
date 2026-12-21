@@ -1,0 +1,56 @@
+name: D002 live local Supabase Auth
+on:
+  push:
+    branches: [draft/concilia-d002-seguridad]
+    paths: ['tests/d002/live-auth*', 'tests/d002/identity-hardening.sql', 'tests/d002/access-hardening.sql', 'src/app/api/usuarios/password/**', '.github/workflows/d002-live-auth.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local-auth:
+    if: github.ref == 'refs/heads/draft/concilia-d002-seguridad'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install locked application dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Start disposable local Supabase
+        run: |
+          set -euo pipefail
+          unset SUPABASE_ACCESS_TOKEN
+          mkdir -p "$RUNNER_TEMP/d002-local"
+          cd "$RUNNER_TEMP/d002-local"
+          npx --yes supabase@2.39.2 --version
+          npx --yes supabase@2.39.2 init --help
+          npx --yes supabase@2.39.2 init
+          npx --yes supabase@2.39.2 start --help
+          npx --yes supabase@2.39.2 start -x studio,imgproxy,inbucket,edge-runtime,logflare,vector,realtime,storage-api
+          npx --yes supabase@2.39.2 status -o env > "$RUNNER_TEMP/d002-local.env"
+      - name: Test real local Auth and PostgREST
+        run: |
+          set -euo pipefail
+          set -a
+          source "$RUNNER_TEMP/d002-local.env"
+          set +a
+          test "$API_URL" = "http://127.0.0.1:54321"
+          test "$DB_URL" = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f tests/d002/live-auth-seed.sql
+          export NEXT_PUBLIC_SUPABASE_URL="$API_URL"
+          export NEXT_PUBLIC_SUPABASE_ANON_KEY="$ANON_KEY"
+          export SUPABASE_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY"
+          export NEXT_TELEMETRY_DISABLED=1
+          npm run build
+          node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000 > "$RUNNER_TEMP/d002-next.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:3000/login >/dev/null && break; sleep 1; done
+          curl -fsS http://127.0.0.1:3000/login >/dev/null
+          node tests/d002/live-auth.mjs
+      - name: Stop disposable stack
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/d002-local" || exit 0
+          npx --yes supabase@2.39.2 stop --no-backup

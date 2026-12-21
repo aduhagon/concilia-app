@@ -2,19 +2,21 @@
 
 export const dynamic = "force-dynamic"
 
-import { useEffect, useState } from "react"
+import { useEffect, useState, useRef } from "react"
+import { currentSignature, transitionPermissions } from "@/lib/d002-transition-ui"
+import { controlGuardado, siguienteAccion, esExcepcion, importeInformado } from "@/lib/d004-revision"
+import { leerPaginas } from "@/lib/d004-paginacion"
 import { useParams } from "next/navigation"
 import Link from "next/link"
 import { supabase } from "@/lib/supabase-client"
-import { registrar } from "@/lib/auditoria"
 import type { AjusteManual, MovimientoResultado, StatusPendiente } from "@/types"
 import { STATUS_LABELS } from "@/types"
 import { ArrowLeft, CheckCircle2, AlertCircle, FileSpreadsheet, Calendar, User, Lock, Unlock, ChevronDown, History, Printer, Shield, KeyRound, ArrowRight } from "lucide-react"
 import { useToast } from "@/components/Toast"
-import { mensajeError } from "@/lib/errores"
 
 type Conciliacion = {
   id: string
+  usuario_id: string | null
   periodo_label: string | null
   saldo_inicial_compania_ars: number
   saldo_inicial_compania_usd: number
@@ -71,10 +73,11 @@ type MovGuardado = {
 export default function DetalleConciliacionPage() {
   const params = useParams<{ id: string }>()
   const [c, setC] = useState<Conciliacion | null>(null)
-  const [pendientes, setPendientes] = useState<MovGuardado[]>([])
+  const [movimientosGuardados, setMovimientosGuardados] = useState<MovGuardado[]>([])
+  const [lecturaCompleta, setLecturaCompleta] = useState(false)
   const [loading, setLoading] = useState(true)
   const [historial, setHistorial] = useState<HistorialItem[]>([])
-  const [usuarioActual, setUsuarioActual] = useState<{ id: string; rol: string; nombre: string; grupo_id: string } | null>(null)
+  const [usuarioActual, setUsuarioActual] = useState<{ id: string; rol: string; nombre: string; grupo_id: string; activo: boolean; primer_login: boolean } | null>(null)
   const [mostrarHistorial, setMostrarHistorial] = useState(false)
   const [mostrarModalCierre, setMostrarModalCierre] = useState(false)
   const [mostrarModalAprobacion, setMostrarModalAprobacion] = useState(false)
@@ -87,10 +90,11 @@ export default function DetalleConciliacionPage() {
   const [observacion, setObservacion] = useState("")
   const [causaReapertura, setCausaReapertura] = useState("")
   const [accionando, setAccionando] = useState(false)
+  const actionLock = useRef(false)
   const [generandoPDF, setGenerandoPDF] = useState(false)
   const [password, setPassword] = useState("")
   const [errorPassword, setErrorPassword] = useState<string | null>(null)
-  const [firmas, setFirmas] = useState<{ tipo_firma: string; hash_contenido: string; firmado_en: string; usuario_nombre: string | null }[]>([])
+  const [firmas, setFirmas] = useState<{ tipo_firma: string; hash_contenido: string; firmado_en: string; usuario_id: string; usuario_nombre: string | null }[]>([])
   const [matchesAgrupados, setMatchesAgrupados] = useState<{
     id: string
     tipo: string
@@ -130,11 +134,10 @@ export default function DetalleConciliacionPage() {
         .eq("id", params.id)
         .single()
 
-      const { data: movs } = await supabase
-        .from("movimientos")
-        .select("*")
-        .eq("conciliacion_id", params.id)
-        .order("fecha")
+      const lectura = await leerPaginas<MovGuardado>(async (desde,hasta)=>{
+        const {data,error,count}=await supabase.from("movimientos").select("*",{count:"exact"}).eq("conciliacion_id",params.id).order("id",{ascending:true}).range(desde,hasta)
+        return {data:data as MovGuardado[]|null,error,count}
+      })
 
       // Cargar claves del período anterior para detectar arrastres
       const concActual = cab as any
@@ -177,7 +180,7 @@ export default function DetalleConciliacionPage() {
       if (user) {
         const { data: u } = await supabase
           .from("usuarios")
-          .select("id, rol, nombre, grupo_id")
+          .select("id, rol, nombre, grupo_id, activo, primer_login")
           .eq("id", user.id)
           .maybeSingle()
         if (u) {
@@ -229,12 +232,14 @@ export default function DetalleConciliacionPage() {
           tipo_firma: f.tipo_firma,
           hash_contenido: f.hash_contenido,
           firmado_en: f.firmado_en,
+          usuario_id: f.usuario_id,
           usuario_nombre: nombresPorId[f.usuario_id] ?? null,
         })))
       }
 
       setC(cab as unknown as Conciliacion)
-      setPendientes((movs ?? []) as unknown as MovGuardado[])
+      setMovimientosGuardados(lectura.rows)
+      setLecturaCompleta(lectura.complete)
       setHistorial((hist ?? []) as unknown as HistorialItem[])
       setClavesAnteriores(clavesAnteriores)
 
@@ -255,214 +260,48 @@ export default function DetalleConciliacionPage() {
     cargar()
   }, [params.id])
 
-  async function calcularHashConciliacion(c: Conciliacion, pendientes: MovGuardado[]): Promise<string> {
-    const contenido = {
-      id: c.id,
-      saldos: {
-        compania_ars: c.saldo_final_compania_ars,
-        compania_usd: c.saldo_final_compania_usd,
-        contraparte_ars: c.saldo_final_contraparte_ars,
-        contraparte_usd: c.saldo_final_contraparte_usd,
-      },
-      tc_cierre: c.tc_cierre,
-      diferencia: c.diferencia_final_ars,
-      pendientes_count: pendientes.length,
-      pendientes_ids: pendientes.map(m => m.id).sort(),
-      ajustes: c.ajustes_manuales,
-      clasificacion: c.clasificacion_pendientes,
-    }
-    const texto = JSON.stringify(contenido)
-    const buf = new TextEncoder().encode(texto)
-    const hashBuf = await crypto.subtle.digest("SHA-256", buf)
-    return Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, "0")).join("")
-  }
-
   async function ejecutarAccion(accion: "cerrado_operativo" | "aprobado" | "reabierto") {
-    if (!c || !usuarioActual) return
-
-    const requierePassword = accion === "cerrado_operativo" || accion === "aprobado"
-    if (requierePassword) {
-      if (!password) {
-        setErrorPassword("Debés ingresar tu contraseña para firmar")
-        return
-      }
-      setErrorPassword(null)
-    }
-
+    if (!c || !usuarioActual || accionando || actionLock.current) return
+    const permisos = transitionPermissions(usuarioActual, c)
+    if (!(accion === "cerrado_operativo" ? permisos.close : accion === "aprobado" ? permisos.approve : permisos.reopen)) return
+    if (!password) { setErrorPassword("Debés ingresar tu contraseña"); return }
+    if (accion === "reabierto" && !causaReapertura) return
+    setErrorPassword(null)
+    actionLock.current = true
     setAccionando(true)
-
-    let passwordVerified = false
-    if (requierePassword) {
-      const { data: { user } } = await supabase.auth.getUser()
-      if (!user?.email) {
-        setErrorPassword("No se pudo identificar el usuario")
-        setAccionando(false)
+    const motivo = accion === "reabierto"
+      ? [causaReapertura, observacion.trim()].filter(Boolean).join(": ")
+      : observacion.trim()
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      if (!session?.access_token) {
+        setErrorPassword("Sesión vencida. Volvé a iniciar sesión.")
         return
       }
-      const { error: errAuth } = await supabase.auth.signInWithPassword({
-        email: user.email,
-        password,
+      const response = await fetch("/api/conciliaciones/transicion", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + session.access_token },
+        body: JSON.stringify({ id: c.id, accion, password, observacion: motivo }),
+        cache: "no-store",
+        redirect: "error",
       })
-      if (errAuth) {
-        setErrorPassword("Contraseña incorrecta")
-        setAccionando(false)
+      const payload = await response.json().catch(() => null)
+      if (!response.ok || payload?.ok !== true) {
+        if (response.status === 401 || payload?.code === "CREDENTIALS") setErrorPassword("No se pudo validar tu identidad o contraseña")
+        else if (response.status === 403) toast.show("El estado o tus permisos no permiten esta acción. Actualizá la pantalla.", "error")
+        else toast.show("No se pudo completar la transición. Actualizá la pantalla antes de reintentar.", "error")
         return
       }
-      passwordVerified = true
-    }
-
-    const estadoAnterior = c.estado
-    const ahora = new Date().toISOString()
-
-    const updates: Record<string, unknown> = { estado: accion }
-    if (accion === "cerrado_operativo") {
-      updates.cerrado_por = usuarioActual.id
-      updates.cerrado_fecha = ahora
-      updates.observacion_cierre = observacion || null
-    } else if (accion === "aprobado") {
-      updates.aprobado_por = usuarioActual.id
-      updates.aprobado_fecha = ahora
-      updates.observacion_aprobacion = observacion || null
-    } else if (accion === "reabierto") {
-      updates.reabierto_por = usuarioActual.id
-      updates.reabierto_fecha = ahora
-      // causa raíz: si hay categoría la prefijamos en la observación
-      if (causaReapertura) {
-        const obsCompleta = causaReapertura + (observacion ? `: ${observacion}` : "")
-        updates.observacion_cierre = obsCompleta
-      }
-    }
-
-    // 1. Update de estado. Es la operación base: si falla, no seguimos —
-    //    nada quedó cambiado, así que abortamos limpio.
-    const { error: errUpdate } = await supabase
-      .from("conciliaciones")
-      .update(updates)
-      .eq("id", c.id)
-
-    if (errUpdate) {
-      toast.show(mensajeError(errUpdate, "No se pudo cambiar el estado de la conciliación"), "error")
+      // D005 notification trigger is part of the authorized database transaction.
+      // Reload the authoritative state, including new signatures and history.
+      window.location.reload()
+    } catch {
+      toast.show("No se pudo confirmar el resultado. Actualizá la pantalla antes de reintentar.", "error")
+    } finally {
+      setPassword("")
+      actionLock.current = false
       setAccionando(false)
-      return
     }
-
-    await registrar(supabase, {
-      accion: "conciliacion_estado",
-      tabla_afectada: "conciliaciones",
-      registro_id: c.id,
-      valor_anterior: { estado: estadoAnterior },
-      valor_nuevo: { estado: accion },
-      observacion: observacion || undefined,
-    })
-
-    // 2. Historial de estados (auditoría). El estado ya cambió; si esto falla
-    //    no revertimos, pero avisamos para que quede registro del problema.
-    const { error: errHist } = await supabase
-      .from("conciliacion_historial")
-      .insert({
-        conciliacion_id: c.id,
-        usuario_id: usuarioActual.id,
-        estado_anterior: estadoAnterior,
-        estado_nuevo: accion,
-        accion,
-        observacion: observacion || null,
-      })
-
-    if (errHist) {
-      toast.show("El estado se cambió, pero no se pudo registrar en el historial.", "error")
-    }
-
-    // 3. Firma digital. Es lo MÁS crítico: si el estado ya cambió a cerrado/
-    //    aprobado pero la firma no se guardó, la conciliación queda "firmada"
-    //    sin respaldo. Avisamos de forma explícita y fuerte.
-    if (requierePassword && passwordVerified) {
-      const hashContenido = await calcularHashConciliacion(c, pendientes)
-      const userAgent = navigator.userAgent
-      const { error: errFirma } = await supabase
-        .from("firmas_conciliacion")
-        .insert({
-          conciliacion_id: c.id,
-          usuario_id: usuarioActual.id,
-          tipo_firma: accion === "cerrado_operativo" ? "cierre_operativo" : "aprobacion_supervisor",
-          hash_contenido: hashContenido,
-          user_agent: userAgent.substring(0, 200),
-          password_verified: true,
-        })
-
-      if (errFirma) {
-        toast.show(
-          "⚠ El estado cambió pero la firma digital NO se guardó. Reabrí y volvé a firmar, o avisá a soporte.",
-          "error"
-        )
-      }
-    }
-
-    setPassword("")
-
-    const { data: cab } = await supabase
-      .from("conciliaciones")
-      .select("*, contrapartes(nombre, conciliador_id)")
-      .eq("id", c.id)
-      .single()
-    const { data: hist } = await supabase
-      .from("conciliacion_historial")
-      .select("id, usuario_id, estado_anterior, estado_nuevo, accion, observacion, created_at, usuarios(nombre)")
-      .eq("conciliacion_id", c.id)
-      .order("created_at", { ascending: false })
-
-    setC(cab as unknown as Conciliacion)
-    setHistorial((hist ?? []) as unknown as HistorialItem[])
-    setObservacion("")
-    setCausaReapertura("")
-    setMostrarModalCierre(false)
-    setMostrarModalAprobacion(false)
-    setMostrarModalReapertura(false)
-
-    const nombreContraparte = (cab as any)?.contrapartes?.nombre ?? ""
-    const periodo = c.periodo_label ?? null
-    const conciliadorId = (c as any).contrapartes?.conciliador_id ?? null
-
-    if (accion === "cerrado_operativo") {
-      await supabase.rpc("crear_notificaciones_cierre", {
-        p_conciliacion_id:   c.id,
-        p_operativo_id:      usuarioActual.id,
-        p_operativo_nombre:  usuarioActual.nombre,
-        p_contraparte:       nombreContraparte,
-        p_periodo:           periodo,
-      })
-    } else if (accion === "aprobado" && conciliadorId) {
-      await supabase.rpc("crear_notificacion_aprobacion", {
-        p_conciliacion_id:   c.id,
-        p_supervisor_id:     usuarioActual.id,
-        p_supervisor_nombre: usuarioActual.nombre,
-        p_contraparte:       nombreContraparte,
-        p_periodo:           periodo,
-        p_conciliador_id:    conciliadorId,
-      })
-    } else if (accion === "reabierto" && conciliadorId) {
-      await supabase.rpc("crear_notificacion_reapertura", {
-        p_conciliacion_id:   c.id,
-        p_supervisor_id:     usuarioActual.id,
-        p_supervisor_nombre: usuarioActual.nombre,
-        p_contraparte:       nombreContraparte,
-        p_periodo:           periodo,
-        p_conciliador_id:    conciliadorId,
-        p_motivo:            observacion || null,
-      })
-    }
-
-    if (accion === "cerrado_operativo") {
-      setBannerConfirmacion({ tipo: "cierre", nombreContraparte })
-      toast.show("✓ Conciliación cerrada y firmada", "ok")
-    } else if (accion === "aprobado") {
-      setBannerConfirmacion({ tipo: "aprobacion", nombreContraparte })
-      toast.show("✓ Conciliación aprobada", "ok")
-    } else if (accion === "reabierto") {
-      setBannerConfirmacion({ tipo: "reapertura", nombreContraparte })
-      toast.show("Conciliación reabierta", "info")
-    }
-
-    setAccionando(false)
   }
 
   async function crearReclamo() {
@@ -509,7 +348,7 @@ export default function DetalleConciliacionPage() {
       color: "bg-ok-light border-ok/30",
       iconColor: "text-ok",
       titulo: "Conciliación cerrada y firmada",
-      mensaje: "Quedó registrada con tu firma digital. El supervisor debe revisarla y aprobarla para dar el proceso por finalizado.",
+      mensaje: "Quedó registrada con tu confirmación electrónica autenticada. El supervisor debe revisarla y aprobarla para dar el proceso por finalizado.",
       cta: null,
       ctaLabel: null,
     },
@@ -517,7 +356,7 @@ export default function DetalleConciliacionPage() {
       color: "bg-ok-light border-ok/30",
       iconColor: "text-ok",
       titulo: "Conciliación aprobada",
-      mensaje: "Fue aprobada con tu firma digital. El proceso de este período está completo.",
+      mensaje: "Fue aprobada con tu confirmación electrónica autenticada. El proceso de este período está completo.",
       cta: "/supervisor",
       ctaLabel: "Volver al tablero →",
     },
@@ -525,18 +364,25 @@ export default function DetalleConciliacionPage() {
       color: "bg-warn-light border-warn/30",
       iconColor: "text-warn",
       titulo: "Conciliación reabierta",
-      mensaje: "El operativo puede volver a modificarla. Cuando esté lista, deberá cerrarla nuevamente para que la apruebes.",
+      mensaje: "El ciclo anterior queda histórico. La edición de una conciliación reabierta aún no está habilitada en esta versión.",
       cta: null,
       ctaLabel: null,
     },
   }
 
+  const pendientes = movimientosGuardados.filter(esExcepcion)
   const grupos = agruparPorStatus(pendientes)
-  const dif = c.diferencia_final_ars ?? 0
-  const ok = Math.abs(dif) < 1
+  const control = controlGuardado(c,movimientosGuardados,lecturaCompleta)
+  const dif = control.ars
+  const ok = control.ok
+  const proxima = siguienteAccion(usuarioActual,c)
+  const cierreVigente = currentSignature(firmas, c, "cierre_operativo")
+  const aprobacionVigente = currentSignature(firmas, c, "aprobacion_supervisor")
+  const nombreCierre = cierreVigente?.usuario_nombre ?? (!c.reabierto_fecha && ["cerrado_operativo","aprobado"].includes(c.estado) ? c.firmado_por : null) ?? "—"
+  const nombreAprobacion = aprobacionVigente?.usuario_nombre ?? (!c.reabierto_fecha && c.estado === "aprobado" && c.aprobado_por && !/^[0-9a-f-]{36}$/i.test(c.aprobado_por) ? c.aprobado_por : null) ?? "—"
 
   async function generarPDF() {
-    if (!c) return
+    if (!c || !lecturaCompleta || generandoPDF) return
     setGenerandoPDF(true)
     try {
       const { jsPDF } = await import("jspdf")
@@ -562,10 +408,6 @@ export default function DetalleConciliacionPage() {
       const sociedad = (c as any).cuentas_proveedor?.sociedades?.nombre ?? null
       const cuentaInterna = (c as any).cuentas_proveedor?.cuenta_interna ?? null
 
-      const firmaCierre = historial.find(h => h.accion === "cerrado_operativo")
-      const firmaAprobacion = historial.find(h => h.accion === "aprobado")
-      const nombreCierre = (firmaCierre?.usuarios as any)?.nombre ?? c.firmado_por ?? "—"
-      const nombreAprobacion = (firmaAprobacion?.usuarios as any)?.nombre ?? "—"
 
       function lineaH(yy: number, color: [number,number,number] = colorPrimario, grosor = 0.3) {
         doc.setDrawColor(...color)
@@ -603,14 +445,14 @@ export default function DetalleConciliacionPage() {
           canvas.getContext("2d")!.drawImage(img, 0, 0)
           doc.addImage(canvas.toDataURL("image/png"), "PNG", margin, 6, 20, 20)
           texto(grupoConfig.nombre_display ?? "Concilia", margin + 23, 13, 13, true, [255,255,255])
-          texto("Conciliación de cuentas corrientes", margin + 23, 19, 8, false, [180,200,225])
+          texto("Resumen de conciliación de cuentas corrientes", margin + 23, 19, 8, false, [180,200,225])
         } catch {
           texto(grupoConfig.nombre_display ?? "CONCILIA", margin, 13, 14, true, [255,255,255])
-          texto("Conciliación de cuentas corrientes", margin, 20, 8, false, [180,200,225])
+          texto("Resumen de conciliación de cuentas corrientes", margin, 20, 8, false, [180,200,225])
         }
       } else {
         texto(grupoConfig.nombre_display ?? "CONCILIA", margin, 13, 14, true, [255,255,255])
-        texto("Conciliación de cuentas corrientes", margin, 20, 8, false, [180,200,225])
+        texto("Resumen de conciliación de cuentas corrientes", margin, 20, 8, false, [180,200,225])
       }
 
       texto(`N° ${c.id.substring(0,8).toUpperCase()}`, colDerecha, 12, 8, false, [200,215,235], "right")
@@ -673,12 +515,12 @@ export default function DetalleConciliacionPage() {
 
       etiqueta("Conciliado por", nombreCierre, col1, y)
       etiqueta("TC cierre", c.tc_cierre && c.tc_cierre > 0 ? `$${c.tc_cierre.toLocaleString("es-AR")}` : "—", col2, y)
-      if (c.cerrado_fecha) {
+      if (["cerrado_operativo","aprobado"].includes(c.estado) && c.cerrado_fecha) {
         etiqueta("Fecha cierre", new Date(c.cerrado_fecha).toLocaleDateString("es-AR"), col3, y)
       }
       y += 11
 
-      if (c.aprobado_fecha) {
+      if (c.estado === "aprobado" && c.aprobado_fecha) {
         etiqueta("Aprobado por", nombreAprobacion, col1, y)
         etiqueta("Fecha aprobación", new Date(c.aprobado_fecha).toLocaleDateString("es-AR"), col2, y)
         if (c.observacion_aprobacion) {
@@ -688,21 +530,24 @@ export default function DetalleConciliacionPage() {
       }
 
       if (firmas.length > 0) {
-        texto("FIRMAS DIGITALES (HASH DE VERIFICACIÓN)", margin, y, 6.5, true, [80, 130, 100])
+        texto("CONFIRMACIONES ELECTRÓNICAS (HASH DE INTEGRIDAD)", margin, y, 6.5, true, [80, 130, 100])
         y += 5
         for (const f of firmas) {
-          const labelFirma = f.tipo_firma === "cierre_operativo" ? "Cierre" : "Aprobación"
+          if (y > 265) { doc.addPage(); y = 20 }
+          const labelFirma = (f.tipo_firma === "cierre_operativo" ? "Cierre" : "Aprobación") + (f === cierreVigente || f === aprobacionVigente ? " vigente" : " histórico")
           doc.setFontSize(6.5)
           doc.setFont("helvetica", "normal")
           doc.setTextColor(80, 80, 80)
           doc.text(`${labelFirma} (${f.usuario_nombre ?? "Usuario"}):`, margin, y)
           doc.setFont("courier", "normal")
-          doc.text(f.hash_contenido, margin + 35, y)
+          y += 4
+          doc.text(f.hash_contenido, margin, y)
           y += 4
         }
         y += 4
       }
 
+      if (y > 220) { doc.addPage(); y = 20 }
       lineaH(y, colorPrimario, 0.6)
       y += 5
       texto("SALDOS", margin, y, 8, true, colorPrimario)
@@ -717,7 +562,7 @@ export default function DetalleConciliacionPage() {
       lineaH(y, grisClarito, 0.2)
       y += 5
 
-      function filaSaldo(label: string, usd: number, ars: number, resaltar = false) {
+      function filaSaldo(label: string, usd: number | null, ars: number | null, resaltar = false) {
         if (resaltar) {
           doc.setFillColor(255, 243, 199)
           doc.rect(margin, y - 3.5, W - margin * 2, 7, "F")
@@ -726,17 +571,24 @@ export default function DetalleConciliacionPage() {
         doc.setFont("helvetica", resaltar ? "bold" : "normal")
         doc.setFontSize(8.5)
         doc.setTextColor(...(resaltar ? [180, 100, 0] as [number,number,number] : [40,40,40] as [number,number,number]))
-        doc.text(usd.toLocaleString("es-AR", { minimumFractionDigits: 2 }), xUSD, y, { align: "right" })
-        doc.text(ars.toLocaleString("es-AR", { minimumFractionDigits: 2 }), xARS, y, { align: "right" })
+        doc.text(importeInformado(usd), xUSD, y, { align: "right" })
+        doc.text(importeInformado(ars), xARS, y, { align: "right" })
         y += 7
       }
 
-      filaSaldo("Saldo s/Gestión (compañía)", c.saldo_final_compania_usd ?? 0, c.saldo_final_compania_ars ?? 0)
-      filaSaldo("Saldo s/Contraparte", c.saldo_final_contraparte_usd ?? 0, c.saldo_final_contraparte_ars ?? 0)
+      filaSaldo("Saldo s/Gestión (compañía)", c.saldo_final_compania_usd, c.saldo_final_compania_ars)
+      filaSaldo("Saldo s/Contraparte", c.saldo_final_contraparte_usd, c.saldo_final_contraparte_ars)
       lineaH(y - 2, grisClarito, 0.2)
-      const difArs = (c.saldo_final_compania_ars ?? 0) - (c.saldo_final_contraparte_ars ?? 0)
-      const difUsd = (c.saldo_final_compania_usd ?? 0) - (c.saldo_final_contraparte_usd ?? 0)
+      const difArs = control.totalArs
+      const difUsd = control.totalUsd
       filaSaldo("Diferencia final", difUsd, difArs, true)
+      filaSaldo("Residual por explicar", control.usd, control.ars, true)
+      if (!control.completo) {
+        texto("Evidencia de saldos o movimientos incompleta.", margin, y, 8, true, naranja)
+        y += 5
+      }
+      texto("Resumen: detalle limitado a 20 comprobantes por categoría.", margin, y, 7, false, gris)
+      y += 5
 
       y += 4
       lineaH(y, colorPrimario, 0.6)
@@ -833,15 +685,7 @@ export default function DetalleConciliacionPage() {
     }
   }
 
-  const esOperativo = usuarioActual?.rol === "operativo"
-  const esSupervisor = usuarioActual?.rol === "supervisor" || usuarioActual?.rol === "admin"
-  const puedeOperativoCerrar = (esOperativo || esSupervisor) &&
-  (c.estado === "en_proceso" || c.estado === "borrador" ||
-   c.estado === "finalizada" || c.estado === "reabierto" ||
-   c.estado === "cerrado_operativo")
-
-  const puedeSupervisorAprobar = esSupervisor && c.estado === "cerrado_operativo"
-  const puedeSupervisorReabrir = esSupervisor && (c.estado === "cerrado_operativo" || c.estado === "aprobado")
+  const { close: puedeOperativoCerrar, approve: puedeSupervisorAprobar, reopen: puedeSupervisorReabrir } = transitionPermissions(usuarioActual, c)
 
   const ESTADO_CONFIG: Record<string, { label: string; color: string }> = {
     borrador: { label: "Borrador", color: "bg-ink-100 text-ink-500" },
@@ -854,13 +698,13 @@ export default function DetalleConciliacionPage() {
   const estadoCfg = ESTADO_CONFIG[c.estado] ?? { label: c.estado, color: "bg-ink-100 text-ink-500" }
 
   return (
-    <div className="px-6 py-6 space-y-6 max-w-5xl mx-auto">
+    <div className="px-3 sm:px-6 py-4 sm:py-6 space-y-6 max-w-5xl mx-auto min-w-0">
       {/* Header */}
       <div>
         <Link href="/conciliaciones" className="text-2xs uppercase tracking-[0.2em] text-ink-500 hover:text-accent inline-flex items-center gap-1">
           <ArrowLeft size={11} /> Historial
         </Link>
-        <div className="flex items-baseline justify-between mt-2">
+        <div className="flex flex-wrap items-baseline justify-between gap-3 mt-2">
           <h1 className="h-page">
             {c.contrapartes?.nombre}
             {c.periodo_label && <span className="text-ink-500 text-2xl ml-2">· {c.periodo_label}</span>}
@@ -872,11 +716,12 @@ export default function DetalleConciliacionPage() {
             </span>
             <div className={`badge ${ok ? "badge-ok" : "badge-warn"} text-xs`}>
               {ok ? <CheckCircle2 size={12} /> : <AlertCircle size={12} />}
-              {ok ? "Sin diferencia" : "Con diferencia"}
+              {ok ? "Control consistente" : "Control por revisar"}
             </div>
             <button
               onClick={generarPDF}
-              disabled={generandoPDF}
+              disabled={generandoPDF || !lecturaCompleta}
+              title={!lecturaCompleta ? "No se puede emitir el PDF con una lectura incompleta de movimientos" : undefined}
               className="btn btn-secondary flex items-center gap-1.5 text-xs disabled:opacity-40"
             >
               <Printer size={13} />
@@ -886,6 +731,12 @@ export default function DetalleConciliacionPage() {
         </div>
       </div>
 
+      <section className="card space-y-2" aria-label="Próxima acción">
+        <div className="text-xs text-ink-500 uppercase">Próxima acción</div>
+        <div className="font-semibold">{proxima}</div>
+        <p className="text-xs text-ink-600">El control monetario es informativo. La autorización del servidor y la revisión independiente siguen siendo obligatorias.</p>
+        {!control.completo && <p className="text-xs text-warn">Evidencia de saldos o movimientos incompleta: no se puede afirmar que la diferencia esté explicada.</p>}
+      </section>
       {/* ── NUEVO: Banner de diferencia con CTA ── */}
       {!ok && (
         <div className="card border-warn/30 bg-warn-light/40 flex items-start justify-between gap-4">
@@ -893,11 +744,11 @@ export default function DetalleConciliacionPage() {
             <AlertCircle size={16} className="text-warn flex-shrink-0 mt-0.5" />
             <div>
               <div className="text-sm font-semibold text-warn">
-                Diferencia sin explicar: {Math.abs(dif).toLocaleString("es-AR", { minimumFractionDigits: 2 })} ARS
+                Control pendiente · ARS {importeInformado(dif)} / USD {importeInformado(control.usd)}
               </div>
               <div className="text-xs text-ink-600 mt-0.5">
                 {pendientes.length > 0
-                  ? `${pendientes.length} comprobante${pendientes.length !== 1 ? "s" : ""} pendiente${pendientes.length !== 1 ? "s" : ""} sin conciliar. Revisá la composición de la diferencia para entender el origen.`
+                  ? `${pendientes.length} movimiento${pendientes.length !== 1 ? "s" : ""} con excepción. Revisá la composición de la diferencia para entender el origen.`
                   : "La diferencia entre saldos no está explicada por pendientes ni ajustes."}
               </div>
             </div>
@@ -919,7 +770,7 @@ export default function DetalleConciliacionPage() {
           <Dato label="Conciliada el" valor={new Date(c.created_at).toLocaleDateString("es-AR")} icon={<Calendar size={11} />} />
           <Dato label="TC Cierre" valor={c.tc_cierre?.toLocaleString("es-AR", { maximumFractionDigits: 4 })} />
           <Dato label="Conciliado por" valor={c.firmado_por ?? "—"} icon={<User size={11} />} />
-          <Dato label="Aprobado por" valor={historial.find(h => h.accion === "aprobado") ? ((historial.find(h => h.accion === "aprobado") as any)?.usuarios?.nombre ?? "—") : (c.aprobado_por ? "Aprobado" : "—")} icon={<User size={11} />} />
+          <Dato label="Aprobado por" valor={nombreAprobacion} icon={<User size={11} />} />
         </div>
       </div>
 
@@ -935,14 +786,14 @@ export default function DetalleConciliacionPage() {
             </tr>
           </thead>
           <tbody>
-            <FilaSaldo label="Saldo s/Gestión (compañía)" usd={c.saldo_final_compania_usd ?? 0} ars={c.saldo_final_compania_ars ?? 0} />
+            <FilaSaldo label="Saldo s/Gestión (compañía)" usd={c.saldo_final_compania_usd} ars={c.saldo_final_compania_ars} />
             <FilaSaldo
               label="Diferencia"
-              usd={(c.saldo_final_compania_usd ?? 0) - (c.saldo_final_contraparte_usd ?? 0)}
-              ars={(c.saldo_final_compania_ars ?? 0) - (c.saldo_final_contraparte_ars ?? 0)}
+              usd={control.totalUsd}
+              ars={control.totalArs}
               dif
             />
-            <FilaSaldo label="Saldo s/Contraparte" usd={c.saldo_final_contraparte_usd ?? 0} ars={c.saldo_final_contraparte_ars ?? 0} />
+            <FilaSaldo label="Saldo s/Contraparte" usd={c.saldo_final_contraparte_usd} ars={c.saldo_final_contraparte_ars} />
           </tbody>
         </table>
       </div>
@@ -967,7 +818,7 @@ export default function DetalleConciliacionPage() {
                   <div className="num">{totalArs.toLocaleString("es-AR", { minimumFractionDigits: 2 })} ARS</div>
                 </div>
               </summary>
-              <table className="w-full text-2xs border-t border-ink-200">
+              <div className="overflow-x-auto"><table className="w-full text-2xs border-t border-ink-200 min-w-[560px]">
                 <thead className="bg-ink-50">
                   <tr>
                     <th className="text-left px-2 py-1">Origen</th>
@@ -1019,7 +870,7 @@ export default function DetalleConciliacionPage() {
                     <tr><td colSpan={6} className="px-2 py-1 text-center text-ink-400">+ {items.length - 100} más</td></tr>
                   )}
                 </tbody>
-              </table>
+              </table></div>
             </details>
           )
         })}
@@ -1036,7 +887,7 @@ export default function DetalleConciliacionPage() {
                 <div className="num">{c.ajustes_manuales.reduce((acc, a) => acc + (a.importe_ars || 0), 0).toLocaleString("es-AR", { minimumFractionDigits: 2 })} ARS</div>
               </div>
             </summary>
-            <table className="w-full text-2xs border-t border-ink-200">
+            <div className="overflow-x-auto"><table className="w-full text-2xs border-t border-ink-200 min-w-[560px]">
               <thead className="bg-ink-50">
                 <tr>
                   <th className="text-left px-2 py-1">Fecha</th>
@@ -1052,12 +903,12 @@ export default function DetalleConciliacionPage() {
                     <td className="px-2 py-1">{a.fecha}</td>
                     <td className="px-2 py-1">{a.concepto}</td>
                     <td className="px-2 py-1 font-mono">{a.comprobante ?? ""}</td>
-                    <td className="px-2 py-1 num text-right">{a.importe_usd.toLocaleString("es-AR", { minimumFractionDigits: 2 })}</td>
-                    <td className="px-2 py-1 num text-right">{a.importe_ars.toLocaleString("es-AR", { minimumFractionDigits: 2 })}</td>
+                    <td className="px-2 py-1 num text-right">{importeInformado(a.importe_usd)}</td>
+                    <td className="px-2 py-1 num text-right">{importeInformado(a.importe_ars)}</td>
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></div>
           </details>
         )}
 
@@ -1072,7 +923,7 @@ export default function DetalleConciliacionPage() {
               Control de diferencia
             </span>
             <span className={`num ${ok ? "text-accent" : "text-amber-700"}`}>
-              {dif.toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              ARS {importeInformado(dif)} / USD {importeInformado(control.usd)}
             </span>
           </div>
         </div>
@@ -1153,8 +1004,8 @@ export default function DetalleConciliacionPage() {
 
                   <div className="mt-2 flex items-center justify-between text-2xs">
                     <span className="text-ink-500">Diferencia:</span>
-                    <span className={`font-mono font-semibold ${Math.abs(Number(ma.diferencia_ars)) < 1 ? "text-ok" : "text-warn"}`}>
-                      {Math.abs(Number(ma.diferencia_ars)) < 1 ? "✓ Match exacto" : `${fmtNum(Number(ma.diferencia_ars))} ARS`}
+                    <span className={`font-mono font-semibold ${Math.abs(Number(ma.diferencia_ars)) < 0.01 && Math.abs(Number(ma.diferencia_usd)) < 0.01 ? "text-ok" : "text-warn"}`}>
+                      {Math.abs(Number(ma.diferencia_ars)) < 1 ? "✓ Match exacto" : `${fmtNum(Number(ma.diferencia_ars))} ARS / ${fmtNum(Number(ma.diferencia_usd))} USD`}
                     </span>
                   </div>
                 </div>
@@ -1181,7 +1032,7 @@ export default function DetalleConciliacionPage() {
             <div className="text-2xs text-ink-400 mb-1">Cerrado por operativo</div>
             {c.cerrado_por ? (
               <div>
-                <div className="font-semibold text-ink-800">{c.firmado_por ?? "—"}</div>
+                <div className="font-semibold text-ink-800">{nombreCierre}</div>
                 <div className="text-2xs text-ink-400">{c.cerrado_fecha ? new Date(c.cerrado_fecha).toLocaleString("es-AR") : "—"}</div>
               </div>
             ) : <div className="text-ink-300 italic">Pendiente</div>}
@@ -1190,12 +1041,12 @@ export default function DetalleConciliacionPage() {
             <div className="text-2xs text-ink-400 mb-1">Aprobado por supervisor</div>
             {c.aprobado_por ? (
               <div>
-                <div className="font-semibold text-ok">{c.aprobado_por ?? "—"}</div>
+                <div className="font-semibold text-ok">{nombreAprobacion}</div>
                 <div className="text-2xs text-ink-400">{c.aprobado_fecha ? new Date(c.aprobado_fecha).toLocaleString("es-AR") : "—"}</div>
               </div>
             ) : <div className="text-ink-300 italic">Pendiente</div>}
           </div>
-          {c.observacion_aprobacion && (
+          {c.estado === "aprobado" && c.observacion_aprobacion && (
             <div>
               <div className="text-2xs text-ink-400 mb-1">Obs. aprobación</div>
               <div className="text-ink-700">{c.observacion_aprobacion}</div>
@@ -1206,7 +1057,7 @@ export default function DetalleConciliacionPage() {
         {firmas.length > 0 && (
           <div className="border-t border-ink-200 pt-3 space-y-2">
             <div className="text-2xs uppercase tracking-wider text-ink-500 font-semibold flex items-center gap-1.5">
-              <Shield size={11} className="text-ok" /> Firmas digitales verificadas
+              <Shield size={11} className="text-ok" /> Firmas registradas
             </div>
             {firmas.map((f, i) => {
               const label = f.tipo_firma === "cierre_operativo" ? "Cierre operativo" : "Aprobación supervisor"
@@ -1217,6 +1068,7 @@ export default function DetalleConciliacionPage() {
                     <div className="flex items-center gap-2">
                       <Shield size={12} className={color} />
                       <span className="font-semibold">{label}</span>
+                      <span className="text-2xs text-ink-500">{f === cierreVigente || f === aprobacionVigente ? "Ciclo vigente" : "Histórica"}</span>
                       <span className="text-ink-500">·</span>
                       <span>{f.usuario_nombre ?? "Usuario"}</span>
                     </div>
@@ -1234,7 +1086,7 @@ export default function DetalleConciliacionPage() {
           </div>
         )}
 
-        <div className="flex items-center gap-3 pt-2 border-t border-ink-200">
+        <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-ink-200">
           {puedeOperativoCerrar && (
             <button
               onClick={() => setMostrarModalCierre(true)}
@@ -1299,7 +1151,7 @@ export default function DetalleConciliacionPage() {
         <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-xl p-6 max-w-md w-full shadow-xl space-y-4">
             <div className="text-base font-semibold flex items-center gap-2">
-              <Shield size={16} className="text-accent" /> Cerrar conciliación con firma digital
+              <Shield size={16} className="text-accent" /> Cerrar conciliación con confirmación electrónica autenticada
             </div>
             <p className="text-sm text-ink-600">Una vez cerrada, ningún operativo podrá modificarla. Quedará registrado tu nombre, fecha y un hash criptográfico del contenido para verificar que no se altere.</p>
             <div>
@@ -1335,7 +1187,7 @@ export default function DetalleConciliacionPage() {
         <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-xl p-6 max-w-md w-full shadow-xl space-y-4">
             <div className="text-base font-semibold flex items-center gap-2">
-              <Shield size={16} className="text-ok" /> Aprobar con firma digital
+              <Shield size={16} className="text-ok" /> Aprobar con confirmación electrónica autenticada
             </div>
             <p className="text-sm text-ink-600">Al aprobar, la conciliación queda firmada con tu nombre, fecha y un hash criptográfico que permite verificar la integridad del contenido aprobado.</p>
             <div>
@@ -1371,7 +1223,7 @@ export default function DetalleConciliacionPage() {
         <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-xl p-6 max-w-md w-full shadow-xl space-y-4">
             <div className="text-base font-semibold">Reabrir conciliación</div>
-            <p className="text-sm text-ink-600">La reapertura queda registrada en el log. Podés modificarla y volver a cerrarla.</p>
+            <p className="text-sm text-ink-600">La reapertura queda registrada en el historial. La edición posterior todavía no está habilitada en esta versión.</p>
             <div>
               <label className="label">Causa de reapertura *</label>
               <div className="grid grid-cols-2 gap-2 mt-1">
@@ -1407,9 +1259,15 @@ export default function DetalleConciliacionPage() {
                 placeholder="Descripción adicional para el operativo…"
               />
             </div>
+            <div>
+              <label className="label">Confirmá tu contraseña *</label>
+              <input type="password" autoComplete="current-password" value={password}
+                onChange={e => { setPassword(e.target.value); setErrorPassword(null) }} className="input w-full" />
+              {errorPassword && <div className="text-2xs text-danger mt-1">{errorPassword}</div>}
+            </div>
             <div className="flex gap-2 justify-end">
-              <button onClick={() => { setMostrarModalReapertura(false); setCausaReapertura("") }} className="btn btn-secondary">Cancelar</button>
-              <button onClick={() => ejecutarAccion("reabierto")} disabled={accionando || !causaReapertura} className="btn btn-secondary text-danger disabled:opacity-40">
+              <button onClick={() => { setMostrarModalReapertura(false); setCausaReapertura(""); setPassword(""); setErrorPassword(null) }} className="btn btn-secondary">Cancelar</button>
+              <button onClick={() => ejecutarAccion("reabierto")} disabled={accionando || !causaReapertura || !password} className="btn btn-secondary text-danger disabled:opacity-40">
                 <Unlock size={13} /> {accionando ? "Reabriendo…" : "Reabrir"}
               </button>
             </div>
@@ -1492,13 +1350,13 @@ function Dato({ label, valor, icon }: { label: string; valor?: string | null; ic
   )
 }
 
-function FilaSaldo({ label, usd, ars, dif }: { label: string; usd: number; ars: number; dif?: boolean }) {
+function FilaSaldo({ label, usd, ars, dif }: { label: string; usd: number | null; ars: number | null; dif?: boolean }) {
   const cls = dif ? "text-amber-700 font-medium" : "text-ink-900"
   return (
     <tr className="border-b border-ink-100">
       <td className={`py-2 ${cls}`}>{label}</td>
-      <td className={`py-2 num text-right ${cls}`}>{usd.toLocaleString("es-AR", { minimumFractionDigits: 2 })}</td>
-      <td className={`py-2 num text-right ${cls}`}>{ars.toLocaleString("es-AR", { minimumFractionDigits: 2 })}</td>
+      <td className={`py-2 num text-right ${cls}`}>{importeInformado(usd)}</td>
+      <td className={`py-2 num text-right ${cls}`}>{importeInformado(ars)}</td>
     </tr>
   )
 }

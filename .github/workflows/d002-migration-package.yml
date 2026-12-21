@@ -1,0 +1,50 @@
+name: D002 consolidated migration candidate
+on:
+  push:
+    branches: [draft/concilia-d002-seguridad]
+    paths: ['.github/workflows/d002-migration-package.yml', 'tests/d002/migration-package.sql', 'tests/d002/migration-package-check.sql']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    if: github.ref == 'refs/heads/draft/concilia-d002-seguridad'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: d002
+          POSTGRES_PASSWORD: synthetic-only
+          POSTGRES_DB: d002_schema_integration
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U d002 -d d002_schema_integration" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: d002
+      PGPASSWORD: synthetic-only
+      PGDATABASE: d002_schema_integration
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Generate migration filename in disposable CLI workspace
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/d002-package"
+          cd "$RUNNER_TEMP/d002-package"
+          npx --yes supabase@2.39.2 --version
+          npx --yes supabase@2.39.2 init --help
+          npx --yes supabase@2.39.2 init
+          npx --yes supabase@2.39.2 migration new --help
+          npx --yes supabase@2.39.2 migration new d002_security_integrity
+          file=$(find supabase/migrations -type f -name '*_d002_security_integrity.sql')
+          test -n "$file"
+          cp "$GITHUB_WORKSPACE/tests/d002/migration-package.sql" "$file"
+          sha256sum "$file"
+          echo "Generated candidate: $file"
+      - name: Apply exact candidate and verify historical preservation
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/d002/migration-package-check.sql

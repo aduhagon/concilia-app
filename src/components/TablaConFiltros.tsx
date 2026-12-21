@@ -1,6 +1,7 @@
 "use client"
 
 import { useMemo, useState } from "react"
+import { rangoPagina } from "@/lib/d004-paginacion"
 import type { MovimientoResultado } from "@/types"
 import { Search, X, Filter, ArrowUpDown } from "lucide-react"
 
@@ -15,6 +16,8 @@ type Orden = {
 
 export default function TablaConFiltros({ movs }: Props) {
   const [busqueda, setBusqueda] = useState("")
+  const [pagina,setPagina]=useState(0)
+  const [porPagina,setPorPagina]=useState(50)
   const [origen, setOrigen] = useState<"todos" | "compania" | "contraparte">("todos")
   const [moneda, setMoneda] = useState<"todas" | "ARS" | "USD">("todas")
   const [tipoFiltro, setTipoFiltro] = useState<string>("todos")
@@ -88,7 +91,9 @@ export default function TablaConFiltros({ movs }: Props) {
     return ord
   }, [movs, busqueda, origen, moneda, tipoFiltro, fechaDesde, fechaHasta, importeMin, importeMax, orden])
 
+  const rango=rangoPagina(filtrados.length,pagina,porPagina)
   function limpiar() {
+    setPagina(0)
     setBusqueda("")
     setOrigen("todos")
     setMoneda("todas")
@@ -104,6 +109,7 @@ export default function TablaConFiltros({ movs }: Props) {
     !!fechaDesde || !!fechaHasta || !!importeMin || !!importeMax
 
   function ordenar(campo: Orden["campo"]) {
+    setPagina(0)
     setOrden((o) => ({ campo, asc: o.campo === campo ? !o.asc : true }))
   }
 
@@ -123,7 +129,7 @@ export default function TablaConFiltros({ movs }: Props) {
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
           <input
             value={busqueda}
-            onChange={(e) => setBusqueda(e.target.value)}
+            onChange={(e) => {setBusqueda(e.target.value);setPagina(0)}}
             placeholder="Buscar por tipo, comprobante, clave, descripción o importe..."
             className="input pl-9 w-full"
           />
@@ -210,6 +216,10 @@ export default function TablaConFiltros({ movs }: Props) {
         </span>
       </div>
 
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span>{filtrados.length?rango.desde+1:0}–{rango.hasta} de {filtrados.length} registros</span>
+        <div className="flex flex-wrap items-center gap-2"><label>Filas <select aria-label="Filas por página" className="input" value={porPagina} onChange={e=>{setPorPagina(Number(e.target.value));setPagina(0)}}>{[25,50,100,250].map(n=><option key={n}>{n}</option>)}</select></label><button type="button" className="btn btn-secondary" disabled={rango.pagina===0} onClick={()=>setPagina(rango.pagina-1)}>Anterior</button><span>{rango.pagina+1}/{rango.paginas}</span><button type="button" className="btn btn-secondary" disabled={rango.pagina+1>=rango.paginas} onClick={()=>setPagina(rango.pagina+1)}>Siguiente</button></div>
+      </div>
       {/* Tabla */}
       <div className="card-tight overflow-x-auto">
         <table className="tbl">
@@ -227,7 +237,7 @@ export default function TablaConFiltros({ movs }: Props) {
             </tr>
           </thead>
           <tbody>
-            {filtrados.slice(0, 500).map((m) => (
+            {filtrados.slice(rango.desde,rango.hasta).map((m) => (
               <tr key={m.id_unico}>
                 <td>
                   <span className={`badge ${m.origen === "compania" ? "badge-ink" : "badge-ok"}`}>
@@ -248,11 +258,7 @@ export default function TablaConFiltros({ movs }: Props) {
             ))}
           </tbody>
         </table>
-        {filtrados.length > 500 && (
-          <div className="text-xs text-ink-400 text-center py-2 border-t border-ink-100">
-            Mostrando 500 de {filtrados.length} filtrados — descargá el Excel para ver todo
-          </div>
-        )}
+
       </div>
     </div>
   )

@@ -1,0 +1,10 @@
+# D003.5 — Pilot acceptance
+Synthetic XLSX input, actual reader and normalizer, actual engine. Expected individual pairs are explicit, groups measured separately (suggestions are not approvals). Test counts are not population-level accuracy. Real representative anonymized files and accounting review remain mandatory. The supplier mapping currently has a single amount column; independent USD/ARS mapping and foreign exchange behavior require further implementation and acceptance. D002 release gates remain unchanged.
+
+Candidate currency mapping: optional independent USD column; single amount with explicit USD is routed to USD, not ARS. Existing USD-only templates must be reviewed before deployment; no exchange rate is inferred. Both mapped currency columns are required to be different. Regression and representative accounting review pending.
+
+Verified baseline run 50675794899: 114/114 unit tests, 13/13 mixed-ledger rows, 2 TP, 0 FP, 0 FN for individual matches, 1 expected group; 4 browser checkpoints. New FX cases include negative entries and signed company-minus-counterparty differences. Equal USD and different ARS is a candidate valuation discrepancy, not proof of the exchange-rate cause. No conversion rate is inferred. New cases pending CI.
+
+Performance candidate: signed ARS sorted range index for amount/date matches, retains exact monetary guards and reciprocal uniqueness. Synthetic 1k/5k/10k/50k distinct-amount movement workloads plus 1k collisions; timing excludes XLSX, DB, browser and network. Dense same-amount inputs remain potentially quadratic; no SLA or production claim. CI results pending.
+
+Verified run 50676584602: 130/130 tests, all browser and isolated PG jobs successful. Distinct ARS movements 1k 5.1ms, 5k 12.6ms, 10k 19.0ms, 50k 76.6ms; 1k identical 15.6ms with zero automatic matches. All expected distinct pairs verified. Single CI measurements, not SLA. Dual currency index candidate chooses the narrower ARS or USD range; 50k USD-only and dual amount exclusion tests added, pending validation. Dense collisions across both dimensions still potentially quadratic.

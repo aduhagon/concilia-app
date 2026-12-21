@@ -1,0 +1,10 @@
+{
+  "git": {
+    "deploymentEnabled": {
+      "draft/concilia-d002-seguridad": false,
+      "draft/concilia-d003-motor": false,
+      "draft/concilia-d004-ux": false,
+      "draft/concilia-d005-mvp": false
+    }
+  }
+}

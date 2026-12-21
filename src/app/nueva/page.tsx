@@ -2,13 +2,12 @@
 
 export const dynamic = "force-dynamic"
 
-import { useEffect, useState, useMemo } from "react"
+import { useEffect, useLayoutEffect, useState, useMemo, useRef } from "react"
 import { useRouter } from "next/navigation"
 import { supabase } from "@/lib/supabase-client"
 import { useUser } from "@/lib/user-context"
-import { registrar } from "@/lib/auditoria"
 import { leerExcel, normalizarCompania, normalizarContraparte, exportarResultadoExcel, obtenerInfoArchivo } from "@/lib/excel-parser"
-import { conciliar, type ResultadoConciliacionConLog } from "@/lib/motor-conciliacion"
+import { conciliar, aceptarAgrupacion, type ResultadoConciliacionConLog } from "@/lib/motor-conciliacion"
 import { armarPapelConciliacion } from "@/lib/papel-conciliacion"
 import type {
   PlantillaProveedor, ResultadoConciliacion,
@@ -17,11 +16,14 @@ import type {
 import { Upload, Play, Download, AlertCircle, CheckCircle2, FileSpreadsheet, Trash2, Save, Loader2 } from "lucide-react"
 import ProgresoEjecucion, { type EtapaProceso } from "@/components/ProgresoEjecucion"
 import TablaConFiltros from "@/components/TablaConFiltros"
+import { sameExecutionInputs, type ExecutionInputs } from "@/lib/d005-execution-inputs"
+import { resumirExcepciones } from "@/lib/d004-excepciones"
+import { validarArchivosImportacion } from "@/lib/d004-importacion"
+import DecisionesMotorView from "@/components/DecisionesMotorView"
 import EditorSaldos from "@/components/EditorSaldos"
 import EditorAjustes from "@/components/EditorAjustes"
 import ClasificadorPendientes from "@/components/ClasificadorPendientes"
 import PapelConciliacionView from "@/components/PapelConciliacionView"
-import { usePersistedState } from "@/lib/use-persisted-state"
 import { useShortcuts } from "@/lib/use-shortcuts"
 import { useToast } from "@/components/Toast"
 
@@ -36,37 +38,75 @@ const SALDOS_VACIOS: SaldosBilaterales = {
   tc_cierre: 0,
 }
 
+// Financial drafts are transient: never recover unscoped legacy browser data.
+const LEGACY_DRAFT_KEYS = ["nueva-cuenta-proveedor-id","nueva-contraparte-id","nueva-periodo","nueva-saldos","nueva-clasif","nueva-ajustes","nueva-firma","nueva-aprob"]
+function useDraftState<T>(initial: T): [T, (v: T | ((prev: T) => T)) => void, () => void] {
+  const [state, setState] = useState<T>(initial)
+  return [state, setState, () => setState(initial)]
+}
+
 export default function NuevaConciliacionPage() {
+  const { usuario, cargando } = useUser()
+  useEffect(() => {
+    try {
+      for (const key of LEGACY_DRAFT_KEYS) localStorage.removeItem(key)
+    } catch {
+      // Storage may be unavailable. Never read or write draft values.
+    }
+  }, [])
+  if (cargando || !usuario) return <div className="px-6 py-6">Sesión requerida para conciliar.</div>
+  return <NuevaConciliacionSession key={JSON.stringify([usuario.id, usuario.grupo_id])} />
+}
+
+function NuevaConciliacionSession() {
   const { usuario } = useUser()
   const [contrapartes, setContrapartes] = useState<Contraparte[]>([])
-  const [cuentasProveedor, setCuentasProveedor] = useState<CuentaProveedor[]>([])
-  const [cuentaProveedorId, setCuentaProveedorId, clearCuentaProveedorId] = usePersistedState<string>("nueva-cuenta-proveedor-id", "")
-  const [contraparteId, setContraparteId, clearContraparteId] = usePersistedState<string>("nueva-contraparte-id", "")
-  const [periodoLabel, setPeriodoLabel, clearPeriodo] = usePersistedState<string>("nueva-periodo", "")
-  const [saldos, setSaldos, clearSaldos] = usePersistedState<SaldosBilaterales>("nueva-saldos", SALDOS_VACIOS)
-  const [clasificacion, setClasificacion, clearClasif] = usePersistedState<ClasificacionPendientes>("nueva-clasif", {})
-  const [ajustes, setAjustes, clearAjustes] = usePersistedState<AjusteManual[]>("nueva-ajustes", [])
-  const [firmadoPor, setFirmadoPor, clearFirma] = usePersistedState<string>("nueva-firma", "")
-  const [aprobadoPor, setAprobadoPor, clearAprob] = usePersistedState<string>("nueva-aprob", "")
+  const [cuentasCargadas, setCuentasProveedor] = useState<CuentaProveedor[]>([])
+  const [cuentasScope, setCuentasScope] = useState("")
+  const [plantillaScope, setPlantillaScope] = useState("")
+  const [cuentaProveedorId, setCuentaProveedorId, clearCuentaProveedorId] = useDraftState<string>("")
+  const [contraparteId, setContraparteId, clearContraparteId] = useDraftState<string>("")
+  const [periodoLabel, setPeriodoLabel, clearPeriodo] = useDraftState<string>("")
+  const [saldos, setSaldos, clearSaldos] = useDraftState<SaldosBilaterales>(SALDOS_VACIOS)
+  const [clasificacion, setClasificacion, clearClasif] = useDraftState<ClasificacionPendientes>({})
+  const [ajustes, setAjustes, clearAjustes] = useDraftState<AjusteManual[]>([])
+  const [firmadoPor, setFirmadoPor, clearFirma] = useDraftState<string>("")
+  const [aprobadoPor, setAprobadoPor, clearAprob] = useDraftState<string>("")
 
   const grupoId = usuario?.grupo_id ?? null
+  const selectionScope = JSON.stringify([grupoId, contraparteId])
+  const cuentasProveedor = cuentasScope === selectionScope ? cuentasCargadas : []
+  const cuentaVigente = cuentasProveedor.some(c => c.id === cuentaProveedorId)
 
   const [plantilla, setPlantilla] = useState<PlantillaProveedor | null>(null)
   const [archivoCmp, setArchivoCmp] = useState<File | null>(null)
   const [archivoCont, setArchivoCont] = useState<File | null>(null)
-  const [resultado, setResultado] = useState<ResultadoConciliacionConLog | null>(null)
+  const [resultadoBruto, setResultado] = useState<ResultadoConciliacionConLog | null>(null)
+  const [executionInputs, setExecutionInputs] = useState<ExecutionInputs | null>(null)
+  const currentInputs: ExecutionInputs | null = archivoCmp && archivoCont && plantilla && grupoId && cuentaVigente && plantillaScope === selectionScope && plantilla.contraparte_id === contraparteId && periodoLabel ? {
+    company:archivoCmp,counterparty:archivoCont,template:plantilla,account:cuentaProveedorId,party:contraparteId,period:periodoLabel,group:grupoId
+  } : null
+  const latestInputs=useRef(currentInputs)
+  useLayoutEffect(() => {
+    latestInputs.current = currentInputs
+  }, [currentInputs])
+  const resultado=sameExecutionInputs(executionInputs,currentInputs)?resultadoBruto:null
+  const executionCounts=useRef({company:0,counterparty:0})
+  const runLock=useRef(false)
   const [etapa, setEtapa] = useState<EtapaProceso>("idle")
   const [filasCompania, setFilasCompania] = useState<number | undefined>(undefined)
   const [filasContraparte, setFilasContraparte] = useState<number | undefined>(undefined)
   const procesando = etapa !== "idle" && etapa !== "listo" && etapa !== "error"
   const [error, setError] = useState<string | null>(null)
   const [guardando, setGuardando] = useState(false)
+  const saveLock = useRef(false)
+  const saveRequestId = useRef<string | null>(null)
   const [conciliacionGuardadaId, setConciliacionGuardadaId] = useState<string | null>(null)
 
   const toast = useToast()
   const router = useRouter()
 
-  const [tab, setTab] = useState<"papel" | "sugerencias" | "clasificacion" | "ajustes" | "movimientos">("papel")
+  const [tab, setTab] = useState<"papel" | "sugerencias" | "clasificacion" | "ajustes" | "movimientos" | "decisiones">("papel")
   const [sugerenciasRechazadas, setSugerenciasRechazadas] = useState<Set<string>>(new Set())
   const [sugerenciasAceptadas, setSugerenciasAceptadas] = useState<Set<string>>(new Set())
   const [tabMovs, setTabMovs] = useState<"conciliados" | "dif_cambio" | "dif_real" | "pend_cmp" | "pend_cont" | "ajustes_propios" | "no_clas">("pend_cmp")
@@ -88,7 +128,11 @@ export default function NuevaConciliacionPage() {
   }, [])
 
   useEffect(() => {
-    if (!contraparteId) {
+    let cancelled=false
+    setPlantilla(null)
+    setPlantillaScope("")
+    setCuentasScope("")
+    if (!grupoId || !contraparteId) {
       setPlantilla(null)
       setUltimaConc(null)
       setCuentasProveedor([])
@@ -102,17 +146,21 @@ export default function NuevaConciliacionPage() {
       .eq("activo", true)
       .order("cuenta_interna")
       .then(({ data }) => {
+        if(cancelled)return
         setCuentasProveedor((data ?? []).map((c: any) => ({
           id: c.id,
           sociedad_nombre: c.sociedades?.nombre ?? "—",
           cuenta_interna: c.cuenta_interna,
           descripcion: c.descripcion,
         })))
+        setCuentasScope(selectionScope)
         if (data?.length === 1) setCuentaProveedorId(data[0].id)
         else setCuentaProveedorId("")
       })
     supabase.from("plantillas_proveedor").select("*").eq("contraparte_id", contraparteId).maybeSingle().then(({ data }) => {
+      if(cancelled)return
       if (data) {
+        setPlantillaScope(selectionScope)
         setPlantilla({
           id: data.id,
           contraparte_id: data.contraparte_id,
@@ -125,48 +173,44 @@ export default function NuevaConciliacionPage() {
         })
       }
     })
-  }, [contraparteId])
+    return ()=>{cancelled=true}
+  }, [contraparteId, grupoId, selectionScope, setCuentaProveedorId])
 
+  // Previous balances are reference data, never silently applied.
+  const balanceScope = JSON.stringify([grupoId,contraparteId,cuentaProveedorId,periodoLabel])
+  const [ultimaScope,setUltimaScope]=useState("")
+  const ultimaVigente=ultimaScope===balanceScope?ultimaConc:null
   useEffect(() => {
-    if (contraparteId) cargarUltimaConciliacionVigente()
-    else setUltimaConc(null)
-  }, [contraparteId, cuentaProveedorId, periodoLabel])
-
-  async function cargarUltimaConciliacionVigente() {
-    if (!contraparteId) {
-      setUltimaConc(null)
-      return
-    }
-    const { data } = await supabase.rpc("obtener_ultima_conciliacion_vigente", {
+    let cancelled=false
+    setUltimaConc(null)
+    setUltimaScope("")
+    if (!grupoId || !contraparteId || !cuentaProveedorId || !periodoLabel) return
+    supabase.rpc("obtener_ultima_conciliacion_vigente", {
       p_contraparte_id: contraparteId,
-      p_cuenta_proveedor_id: cuentaProveedorId || null,
-      p_periodo_referencia: periodoLabel || null,
+      p_cuenta_proveedor_id: cuentaProveedorId,
+      p_periodo_referencia: periodoLabel,
+    }).then(({data,error})=>{
+      if(cancelled||error)return
+      setUltimaConc(Array.isArray(data)&&data.length>0?data[0] as UltimaConc:null)
+      setUltimaScope(balanceScope)
     })
-    const fila = Array.isArray(data) && data.length > 0 ? data[0] : null
-    setUltimaConc(fila as UltimaConc | null)
-
-    if (fila && saldos.inicial_compania_ars === 0 && saldos.inicial_contraparte_ars === 0) {
-      setSaldos({
-        ...saldos,
-        inicial_compania_ars: Number(fila.saldo_final_compania_ars ?? 0),
-        inicial_compania_usd: Number(fila.saldo_final_compania_usd ?? 0),
-        inicial_contraparte_ars: Number(fila.saldo_final_contraparte_ars ?? 0),
-        inicial_contraparte_usd: Number(fila.saldo_final_contraparte_usd ?? 0),
-        tc_cierre: Number(fila.tc_cierre ?? saldos.tc_cierre),
-      })
-    }
-  }
+    return ()=>{cancelled=true}
+  }, [grupoId,contraparteId,cuentaProveedorId,periodoLabel,balanceScope])
 
   function copiarDeAnterior() {
-    if (!ultimaConc) return
-    setSaldos({
-      ...saldos,
-      inicial_compania_ars: Number(ultimaConc.saldo_final_compania_ars ?? 0),
-      inicial_compania_usd: Number(ultimaConc.saldo_final_compania_usd ?? 0),
-      inicial_contraparte_ars: Number(ultimaConc.saldo_final_contraparte_ars ?? 0),
-      inicial_contraparte_usd: Number(ultimaConc.saldo_final_contraparte_usd ?? 0),
-      tc_cierre: Number(ultimaConc.tc_cierre ?? saldos.tc_cierre),
-    })
+    if (!ultimaVigente || saveLock.current || runLock.current) return
+    const previo=ultimaVigente
+    if(![previo.saldo_final_compania_ars,previo.saldo_final_compania_usd,previo.saldo_final_contraparte_ars,previo.saldo_final_contraparte_usd].every(v=>v!==null&&Number.isFinite(Number(v)))) {
+      toast.show("Los saldos anteriores están incompletos. Ingresalos desde los comprobantes.","error")
+      return
+    }
+    setSaldos(prev=>({
+      ...prev,
+      inicial_compania_ars: Number(previo.saldo_final_compania_ars),
+      inicial_compania_usd: Number(previo.saldo_final_compania_usd),
+      inicial_contraparte_ars: Number(previo.saldo_final_contraparte_ars),
+      inicial_contraparte_usd: Number(previo.saldo_final_contraparte_usd),
+    }))
   }
 
   const papel: PapelConciliacion | null = useMemo(() => {
@@ -175,19 +219,29 @@ export default function NuevaConciliacionPage() {
   }, [resultado, saldos, ajustes, clasificacion])
 
   async function ejecutar() {
-    if (!plantilla || !archivoCmp || !archivoCont) return
+    if (!plantilla || !archivoCmp || !archivoCont || !currentInputs || runLock.current || saveLock.current || plantilla.contraparte_id!==contraparteId) return
+    const inputs=currentInputs
+    runLock.current=true
+    setExecutionInputs(null)
     setEtapa("leyendo_compania")
     setError(null)
+    // A new execution must never retain the previous result or row-index classifications.
+    setResultado(null)
+    setClasificacion({})
+    setSugerenciasAceptadas(new Set())
+    setSugerenciasRechazadas(new Set())
     try {
       const cmpRaw = await leerExcel(archivoCmp)
       setFilasCompania(cmpRaw.filas.length)
-      ;(window as any).__cmpRawFilas = cmpRaw.filas.length
+
 
       setEtapa("leyendo_contraparte")
       const contRaw = await leerExcel(archivoCont)
       setFilasContraparte(contRaw.filas.length)
-      ;(window as any).__contRawFilas = contRaw.filas.length
 
+
+      const problemas=validarArchivosImportacion(cmpRaw,contRaw,plantilla)
+      if(problemas.length) throw new Error(problemas.join(" · "))
       setEtapa("normalizando")
       await new Promise(r => setTimeout(r, 0))
       const movsCmp = normalizarCompania(cmpRaw.filas, plantilla.mapeo_compania, "c")
@@ -197,62 +251,87 @@ export default function NuevaConciliacionPage() {
       await new Promise(r => setTimeout(r, 0))
       const r = conciliar([...movsCmp, ...movsCont], plantilla)
 
+      if(!sameExecutionInputs(inputs,latestInputs.current)) throw new Error("Los datos de origen cambiaron. Volvé a ejecutar la conciliación.")
+      executionCounts.current={company:cmpRaw.filas.length,counterparty:contRaw.filas.length}
+      setExecutionInputs(inputs)
       setEtapa("listo")
       setResultado(r)
       setTab("papel")
     } catch (e) {
       setEtapa("error")
       setError(e instanceof Error ? e.message : "Error desconocido")
-    }
+    } finally {runLock.current=false}
   }
 
   async function guardar() {
-    if (!resultado || !papel) return
+    if (!resultado || !papel || guardando || saveLock.current || runLock.current || !sameExecutionInputs(executionInputs,latestInputs.current)) return
+    saveLock.current = true
     setGuardando(true)
     try {
-      const cont = contrapartes.find((c) => c.id === contraparteId)
-      const cmpRawFilas: number = (window as any).__cmpRawFilas ?? 0
-      const contRawFilas: number = (window as any).__contRawFilas ?? 0
-
-      // ── Buscar o crear el período canónico ──
-      let periodoId: string | null = null
-      if (periodoLabel) {
-        const MESES = ["Enero","Febrero","Marzo","Abril","Mayo","Junio",
-                       "Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"]
-        const partes = periodoLabel.trim().split(" ")
-        const mesIdx = MESES.findIndex(m => m.toLowerCase() === partes[0]?.toLowerCase())
-        const anio = parseInt(partes[1])
-        if (mesIdx >= 0 && !isNaN(anio) && grupoId) {
-          const mes = mesIdx + 1
-          // Buscar período existente
-          const { data: periodoExistente } = await supabase
-            .from("periodos")
-            .select("id")
-            .eq("grupo_id", grupoId)
-            .eq("anio", anio)
-            .eq("mes", mes)
-            .maybeSingle()
-          if (periodoExistente) {
-            periodoId = periodoExistente.id
-          } else {
-            // Crear período nuevo
-            const fechaInicio = new Date(anio, mes - 1, 1).toISOString().slice(0, 10)
-            const fechaFin = new Date(anio, mes, 0).toISOString().slice(0, 10)
-            const labelCanon = `${MESES[mesIdx]} ${anio}`
-            const { data: nuevoPeriodo } = await supabase
-              .from("periodos")
-              .insert({ grupo_id: grupoId, label: labelCanon, anio, mes,
-                        fecha_inicio: fechaInicio, fecha_fin: fechaFin })
-              .select("id")
-              .single()
-            if (nuevoPeriodo) periodoId = nuevoPeriodo.id
-          }
-        }
+      if (!archivoCmp || !archivoCont || !grupoId || !cuentaProveedorId || !contraparteId)
+        throw new Error("Completá la cuenta, contraparte y ambos archivos de origen.")
+      const meses = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"]
+      const partes = periodoLabel.trim().split(/\s+/)
+      const mes = meses.findIndex(m => m.toLowerCase() === partes[0]?.toLowerCase()) + 1
+      const anio = Number(partes[1])
+      if (partes.length !== 2 || mes < 1 || !Number.isInteger(anio) || anio < 1900 || anio > 9999)
+        throw new Error("Seleccioná un período válido.")
+      const { data: periodo, error: periodoError } = await supabase.from("periodos")
+        .select("id,estado").eq("grupo_id",grupoId).eq("anio",anio).eq("mes",mes).maybeSingle()
+      if (periodoError || !periodo || periodo.estado !== "abierto")
+        throw new Error("El período debe existir y estar abierto antes de guardar.")
+      const periodoId = periodo.id
+      const { data: { session }, error: sessionError } = await supabase.auth.getSession()
+      if (sessionError || !session) throw new Error("Sesión vencida. Volvé a ingresar.")
+      const [infoCmp, infoCont] = await Promise.all([
+        obtenerInfoArchivo(archivoCmp, executionCounts.current.company),
+        obtenerInfoArchivo(archivoCont, executionCounts.current.counterparty),
+      ])
+      const id = saveRequestId.current ?? (saveRequestId.current = crypto.randomUUID())
+      const sourceIds = { compania: crypto.randomUUID(), contraparte: crypto.randomUUID() }
+      const ids = new Map<string,string>()
+      for (const m of resultado.movimientos) {
+        if (ids.has(m.id_unico)) throw new Error("El resultado contiene identificadores de movimiento repetidos.")
+        ids.set(m.id_unico, crypto.randomUUID())
       }
-
-      const { data: nueva, error: errSave } = await supabase
-        .from("conciliaciones")
-        .insert({
+      const movimientos = resultado.movimientos.map(m => ({
+        id: ids.get(m.id_unico),
+        archivo_fuente_id: m.origen === "compania" ? sourceIds.compania : sourceIds.contraparte,
+        origen: m.origen, fecha: m.fecha?.toISOString().slice(0,10),
+        tipo_original: m.tipo_original, tipo_normalizado: m.tipo_normalizado,
+        comprobante_raw: m.comprobante_raw, clave_calculada: m.clave_calculada,
+        importe_ars: m.importe_ars, importe_usd: m.importe_usd, moneda: m.moneda, descripcion: m.descripcion,
+        estado_conciliacion: m.estado === "pendiente" ? (clasificacion[m.id_unico] ?? "pendiente") : m.estado,
+      }))
+      const archivos = (["compania","contraparte"] as const).map(origen => {
+        const info = origen === "compania" ? infoCmp : infoCont
+        return { id: sourceIds[origen], origen, nombre_original: info.nombre_archivo,
+          hash_sha256: info.hash_sha256, filas_detectadas: info.filas_raw,
+          filas_procesadas: movimientos.filter(m => m.origen === origen).length }
+      })
+      const agrupaciones = (resultado.sugerencias_agrupadas ?? []).filter(s => sugerenciasAceptadas.has(s.id_unico)).map(s => {
+        const n = s.movs_lado_n.map(k => ids.get(k))
+        const uno = ids.get(s.mov_lado_1)
+        if (!uno || !n.length || n.some(k => !k)) throw new Error("Agrupación con movimientos inexistentes.")
+        return { tipo:s.tipo,movs_lado_n:n,mov_lado_1:uno,total_lado_n_ars:s.total_lado_n_ars,
+          total_lado_n_usd:s.total_lado_n_usd,importe_lado_1_ars:s.importe_lado_1_ars,
+          importe_lado_1_usd:s.importe_lado_1_usd,diferencia_ars:s.diferencia_ars,
+          diferencia_usd:s.diferencia_usd,score_confianza:s.score_confianza }
+      })
+      const decisiones = (resultado.decisiones ?? []).map(d => {
+        const mov_compania_id = ids.get(d.mov_compania_id_unico)
+        const mov_contraparte_id = ids.get(d.mov_contraparte_id_unico)
+        if (!mov_compania_id || !mov_contraparte_id) throw new Error("Una decisión del motor no corresponde a los movimientos que se guardarán")
+        return {mov_compania_id,mov_contraparte_id,
+        nivel_match:d.nivel_match,criterio:d.criterio,score_confianza:d.score_confianza,
+        clave_compania:d.clave_compania ?? null,clave_contraparte:d.clave_contraparte ?? null,
+        candidatos_evaluados:d.candidatos_evaluados,candidatos_descartados:d.candidatos_descartados ?? null,
+        }
+      })
+      if(!sameExecutionInputs(executionInputs,latestInputs.current)) throw new Error("Los datos de origen cambiaron. Volvé a ejecutar la conciliación.")
+      const response = await fetch("/api/conciliaciones/guardar", {
+        method:"POST", redirect:"error", headers:{"Content-Type":"application/json",Authorization:`Bearer ${session.access_token}`},
+        body:JSON.stringify({ id, header:{
           contraparte_id: contraparteId,
           cuenta_proveedor_id: cuentaProveedorId || null,
           periodo_label: periodoLabel,
@@ -269,150 +348,15 @@ export default function NuevaConciliacionPage() {
           diferencia_final_ars: papel.diferencia_sin_explicar_ars,
           ajustes_manuales: ajustes,
           clasificacion_pendientes: clasificacion,
-          firmado_por: firmadoPor || null,
-          firmado_fecha: firmadoPor ? new Date().toISOString().slice(0, 10) : null,
-          aprobado_por: aprobadoPor || null,
-          aprobado_fecha: aprobadoPor ? new Date().toISOString().slice(0, 10) : null,
-          estado: "finalizada",
           resumen: resultado.resumen,
-        })
-        .select()
-        .single()
 
-      if (errSave || !nueva) {
-        alert("Error al guardar: " + (errSave?.message ?? "desconocido"))
-        return
-      }
-
-      await registrar(supabase, {
-        accion: "conciliacion_creada",
-        tabla_afectada: "conciliaciones",
-        registro_id: nueva.id,
-        valor_nuevo: { contraparte_id: nueva.contraparte_id, periodo_label: nueva.periodo_label },
+        }, archivos,movimientos,agrupaciones,decisiones })
       })
-
-      const pendientes = resultado.movimientos.filter((m) => m.estado === "pendiente")
-
-      const sugAceptadas = (resultado.sugerencias_agrupadas ?? []).filter(s => sugerenciasAceptadas.has(s.id_unico))
-      const idsUnicosAgrupados = new Set<string>()
-      for (const s of sugAceptadas) {
-        s.movs_lado_n.forEach(id => idsUnicosAgrupados.add(id))
-        idsUnicosAgrupados.add(s.mov_lado_1)
-      }
-      const movsAgrupados = resultado.movimientos.filter(m => idsUnicosAgrupados.has(m.id_unico))
-      const mapIdUnicoAReal: Record<string, string> = {}
-      const todosAGuardar = [...pendientes, ...movsAgrupados]
-
-      if (todosAGuardar.length > 0) {
-        const filas = todosAGuardar.map((m) => ({
-          conciliacion_id: nueva.id,
-          origen: m.origen,
-          fecha: m.fecha?.toISOString().slice(0, 10),
-          tipo_original: m.tipo_original,
-          tipo_normalizado: m.tipo_normalizado,
-          comprobante_raw: m.comprobante_raw,
-          clave_calculada: m.clave_calculada,
-          importe_ars: m.importe_ars,
-          importe_usd: m.importe_usd,
-          moneda: m.moneda,
-          descripcion: m.descripcion,
-          estado_conciliacion: m.estado === "conciliado"
-            ? "conciliado"
-            : (clasificacion[m.id_unico] ?? "pendiente"),
-          match_id: null,
-        }))
-
-        const { data: movsInsertados, error: errMovs } = await supabase
-          .from("movimientos")
-          .insert(filas)
-          .select("id")
-
-        if (errMovs) {
-          toast.show(`Guardado parcial: falló el detalle (${errMovs.message})`, "error")
-          return
-        }
-
-        if (movsInsertados) {
-          todosAGuardar.forEach((m, idx) => {
-            if (movsInsertados[idx]) mapIdUnicoAReal[m.id_unico] = movsInsertados[idx].id
-          })
-        }
-      }
-
-      if (sugAceptadas.length > 0) {
-        try {
-          const { data: { user } } = await supabase.auth.getUser()
-          const usuarioId = user?.id ?? null
-          const ahoraIso = new Date().toISOString()
-
-          const filasAgrupadas = sugAceptadas
-            .map(s => {
-              const movsN_uuids = s.movs_lado_n.map(id => mapIdUnicoAReal[id]).filter(Boolean)
-              const movUno_uuid = mapIdUnicoAReal[s.mov_lado_1]
-              if (movsN_uuids.length === 0 || !movUno_uuid) return null
-              return {
-                conciliacion_id: nueva.id,
-                tipo: s.tipo,
-                movs_lado_n: movsN_uuids,
-                mov_lado_1: movUno_uuid,
-                total_lado_n_ars: s.total_lado_n_ars,
-                total_lado_n_usd: s.total_lado_n_usd,
-                importe_lado_1_ars: s.importe_lado_1_ars,
-                importe_lado_1_usd: s.importe_lado_1_usd,
-                diferencia_ars: s.diferencia_ars,
-                diferencia_usd: s.diferencia_usd,
-                estado: "aceptado" as const,
-                score_confianza: s.score_confianza,
-                aceptado_por: usuarioId,
-                aceptado_en: ahoraIso,
-              }
-            })
-            .filter(Boolean)
-
-          if (filasAgrupadas.length > 0) {
-            await supabase.from("matches_agrupados").insert(filasAgrupadas as any)
-          }
-        } catch (e) {
-          console.error("Error guardando matches agrupados:", e)
-        }
-      }
-
-      if (archivoCmp && archivoCont) {
-        try {
-          const { data: { user } } = await supabase.auth.getUser()
-          const [infoCmp, infoCont] = await Promise.all([
-            obtenerInfoArchivo(archivoCmp, cmpRawFilas),
-            obtenerInfoArchivo(archivoCont, contRawFilas),
-          ])
-          const pendientesLocal = resultado.movimientos.filter((m) => m.estado === "pendiente")
-          await supabase.from("archivos_fuente").insert([
-            { conciliacion_id: nueva.id, usuario_id: user?.id, origen: "compania", ...infoCmp, filas_procesadas: pendientesLocal.filter(m => m.origen === "compania").length },
-            { conciliacion_id: nueva.id, usuario_id: user?.id, origen: "contraparte", ...infoCont, filas_procesadas: pendientesLocal.filter(m => m.origen === "contraparte").length },
-          ])
-        } catch { /* no bloquear si falla el hash */ }
-      }
-
-      if (resultado.decisiones && resultado.decisiones.length > 0) {
-        try {
-          const decisionesDb = resultado.decisiones.slice(0, 500).map(d => ({
-            conciliacion_id: nueva.id,
-            nivel_match: d.nivel_match,
-            criterio: d.criterio,
-            score_confianza: d.score_confianza,
-            clave_compania: d.clave_compania ?? null,
-            clave_contraparte: d.clave_contraparte ?? null,
-            candidatos_evaluados: d.candidatos_evaluados,
-            candidatos_descartados: d.candidatos_descartados ?? null,
-          }))
-          await supabase.from("motor_decisiones").insert(decisionesDb)
-        } catch { /* no bloquear si falla el log */ }
-      }
-
-      const pendientesCount = resultado.movimientos.filter((m) => m.estado === "pendiente").length
-      const cantAgrupados = sugAceptadas.length
-      const msgAgrupados = cantAgrupados > 0 ? ` + ${cantAgrupados} match(es) agrupado(s)` : ""
-      // Mostrar banner con CTA al detalle
-      setConciliacionGuardadaId(nueva.id)
+      const payload = await response.json()
+      if (!response.ok || payload?.ok !== true || payload.id !== id)
+        throw new Error(payload?.error ?? "No se pudo confirmar el guardado.")
+      setConciliacionGuardadaId(id)
+      saveRequestId.current = null
       clearContraparteId()
       clearCuentaProveedorId()
       clearPeriodo()
@@ -424,7 +368,10 @@ export default function NuevaConciliacionPage() {
       setArchivoCmp(null)
       setArchivoCont(null)
       setResultado(null)
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : "No se pudo confirmar el guardado.", "error")
     } finally {
+      saveLock.current = false
       setGuardando(false)
     }
   }
@@ -502,6 +449,7 @@ export default function NuevaConciliacionPage() {
 
   const pendientes = resultado?.movimientos.filter((m) => m.estado === "pendiente") ?? []
   const sinClasif = pendientes.filter((m) => !clasificacion[m.id_unico]).length
+  const excepciones = resultado && papel ? resumirExcepciones(resultado,papel,clasificacion,sugerenciasAceptadas,sugerenciasRechazadas) : null
   const contraparteName = contrapartes.find((c) => c.id === contraparteId)?.nombre
 
   function limpiarBorrador() {
@@ -533,7 +481,7 @@ export default function NuevaConciliacionPage() {
 
   const hayBorrador = !!(periodoLabel || saldos.final_compania_ars !== 0 || saldos.tc_cierre !== 0 || ajustes.length > 0 || Object.keys(clasificacion).length > 0)
 
-  const paso1Listo = !!(plantilla && !reglasFaltantes && !mapeoIncompleto && cuentaProveedorId)
+  const paso1Listo = !!(plantilla && plantilla.contraparte_id===contraparteId && !reglasFaltantes && !mapeoIncompleto && cuentaVigente && plantillaScope === selectionScope && grupoId)
   const paso2Listo = paso1Listo && !!(periodoLabel)
   const paso3Listo = paso2Listo && !!(archivoCmp && archivoCont)
   const pasoActivo = !paso1Listo ? 1 : !paso2Listo ? 2 : !paso3Listo ? 3 : resultado ? 4 : 3
@@ -546,7 +494,7 @@ export default function NuevaConciliacionPage() {
           <h1 className="h-page">Nueva conciliación</h1>
           {hayBorrador && (
             <div className="text-2xs text-ok mt-1 flex items-center gap-1">
-              <Save size={11} /> Borrador guardado automáticamente
+              <Save size={11} /> Borrador temporal: se pierde al salir o recargar
             </div>
           )}
         </div>
@@ -668,25 +616,25 @@ export default function NuevaConciliacionPage() {
             <h2 className={`h-section ${paso2Listo ? "text-ink-900" : "text-ink-700"}`}>Período y saldos</h2>
           </div>
 
-          {ultimaConc && (
+          {ultimaVigente && (
             <div className="card bg-ok-light/40 border-ok/30 space-y-2">
               <div className="flex items-start gap-2">
                 <CheckCircle2 size={14} className="text-ok flex-shrink-0 mt-0.5" />
                 <div className="text-xs text-ink-700 flex-1">
-                  <strong>Saldos iniciales autocompletados</strong>
-                  {ultimaConc.periodo_label && (
-                    <> desde <strong>{ultimaConc.periodo_label}</strong></>
+                  <strong>Saldos anteriores disponibles</strong>
+                  {ultimaVigente.periodo_label && (
+                    <> desde <strong>{ultimaVigente.periodo_label}</strong></>
                   )}.{" "}
-                  Verificalos antes de continuar — podés editarlos si no coinciden.
+                  Copialos únicamente si corresponden a esta cuenta y período. El tipo de cambio de cierre se ingresa por separado.
                 </div>
               </div>
               {/* Detalle de saldos autocompletados */}
               <div className="grid grid-cols-2 md:grid-cols-4 gap-2 pl-5">
                 {[
-                  { label: "Cía ARS", value: ultimaConc.saldo_final_compania_ars },
-                  { label: "Cía USD", value: ultimaConc.saldo_final_compania_usd },
-                  { label: "Ctp ARS", value: ultimaConc.saldo_final_contraparte_ars },
-                  { label: "Ctp USD", value: ultimaConc.saldo_final_contraparte_usd },
+                  { label: "Cía ARS", value: ultimaVigente.saldo_final_compania_ars },
+                  { label: "Cía USD", value: ultimaVigente.saldo_final_compania_usd },
+                  { label: "Ctp ARS", value: ultimaVigente.saldo_final_contraparte_ars },
+                  { label: "Ctp USD", value: ultimaVigente.saldo_final_contraparte_usd },
                 ].map(({ label, value }) => (
                   <div key={label} className="text-2xs">
                     <span className="text-ink-500">{label}: </span>
@@ -706,8 +654,8 @@ export default function NuevaConciliacionPage() {
             onChange={setSaldos}
             periodoLabel={periodoLabel}
             onPeriodoChange={setPeriodoLabel}
-            onCopiarAnterior={ultimaConc ? copiarDeAnterior : undefined}
-            copiarAnteriorLabel={ultimaConc?.periodo_label ? `Restaurar saldos de ${ultimaConc.periodo_label}` : "Copiar de mes anterior"}
+            onCopiarAnterior={ultimaVigente ? copiarDeAnterior : undefined}
+            copiarAnteriorLabel={ultimaVigente?.periodo_label ? `Copiar saldos de ${ultimaVigente.periodo_label}` : "Copiar de mes anterior"}
           />
         </section>
       )}
@@ -745,6 +693,7 @@ export default function NuevaConciliacionPage() {
         </div>
       )}
 
+      {resultadoBruto && !resultado && <Aviso variant="warn">Los archivos o datos de origen cambiaron. Volvé a ejecutar antes de revisar, exportar o guardar.</Aviso>}
       {error && (
         <div className="card border-red-200 bg-red-50">
           <div className="flex items-start gap-2 text-error">
@@ -784,6 +733,31 @@ export default function NuevaConciliacionPage() {
             </div>
           </div>
 
+          {excepciones && (
+            <div className="card space-y-3" aria-label="Centro de excepciones">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div><h3 className="font-semibold text-sm">Qué requiere tu atención</h3><p className="text-xs text-ink-500">Revisá las excepciones antes del cierre. Guardar no significa aprobar.</p></div>
+                <span className={excepciones.controlOk ? "badge badge-ok" : "badge badge-warn"}>{excepciones.controlOk ? "Control de saldos consistente" : "Control de saldos por revisar"}</span>
+              </div>
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+                {[
+                  {label:"Pendientes sin causa",n:excepciones.sinCausa,action:()=>setTab("clasificacion")},
+                  {label:"Tipos sin regla",n:excepciones.sinRegla,action:()=>{setTab("movimientos");setTabMovs("no_clas")}},
+                  {label:"Agrupaciones por revisar",n:excepciones.agrupaciones,action:()=>setTab("sugerencias")},
+                  {label:"Diferencias reales (filas)",n:excepciones.diferenciasReales,action:()=>{setTab("movimientos");setTabMovs("dif_real")}},
+                  {label:"Diferencias de valoración (filas)",n:excepciones.diferenciasValoracion,action:()=>{setTab("movimientos");setTabMovs("dif_cambio")}},
+                  {label:"Ajustes inválidos",n:excepciones.ajustesInvalidos,action:()=>setTab("ajustes")},
+                ].map(item=><button type="button" key={item.label} onClick={item.action} disabled={item.n===0} className="text-left border border-ink-200 rounded-md p-3 hover:bg-ink-50 disabled:opacity-60">
+                  <div className="text-lg font-semibold num">{item.n}</div><div className="text-xs text-ink-600">{item.label}</div>
+                </button>)}
+              </div>
+              <div className="flex flex-wrap gap-4 text-xs">
+                <span>Diferencia sin explicar ARS: <strong>{papel.diferencia_sin_explicar_ars.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})}</strong></span>
+                <span>USD: <strong>{papel.diferencia_sin_explicar_usd.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})}</strong></span>
+                <button type="button" className="underline" onClick={()=>setTab("papel")}>Ver papel de trabajo</button>
+              </div>
+            </div>
+          )}
           <div className="flex gap-1 border-b border-ink-200 overflow-x-auto">
             <Tab active={tab === "papel"} onClick={() => setTab("papel")}>Presentación</Tab>
             {(resultado.sugerencias_agrupadas?.length ?? 0) > 0 && (
@@ -803,6 +777,7 @@ export default function NuevaConciliacionPage() {
             <Tab active={tab === "movimientos"} onClick={() => setTab("movimientos")}>
               Movimientos detalle
             </Tab>
+            <Tab active={tab === "decisiones"} onClick={() => setTab("decisiones")}>Decisiones ({resultado.decisiones.length})</Tab>
           </div>
 
           {tab === "papel" && (
@@ -836,21 +811,18 @@ export default function NuevaConciliacionPage() {
               rechazadas={sugerenciasRechazadas}
               aceptadas={sugerenciasAceptadas}
               onAceptar={(id) => {
-                const sug = resultado.sugerencias_agrupadas.find(s => s.id_unico === id)
-                if (!sug) return
-                const idsN = new Set(sug.movs_lado_n)
-                for (const m of resultado.movimientos) {
-                  if (idsN.has(m.id_unico) || m.id_unico === sug.mov_lado_1) {
-                    m.estado = "conciliado"
-                    m.match_id = m.id_unico === sug.mov_lado_1 ? sug.movs_lado_n[0] : sug.mov_lado_1
-                  }
-                }
-                setSugerenciasAceptadas(new Set([...sugerenciasAceptadas, id]))
-                setResultado({ ...resultado })
+                if(saveLock.current || runLock.current || sugerenciasRechazadas.has(id)) return
+                const nuevo=aceptarAgrupacion(resultado,id,sugerenciasAceptadas)
+                if(!nuevo){toast.show("La agrupación ya no está disponible.","error");return}
+                const sug=resultado.sugerencias_agrupadas.find(s=>s.id_unico===id)!
+                const ids=new Set([...sug.movs_lado_n,sug.mov_lado_1])
+                setClasificacion(prev=>Object.fromEntries(Object.entries(prev).filter(([key])=>!ids.has(key))))
+                setSugerenciasAceptadas(prev=>new Set([...prev,id]))
+                setResultado(nuevo)
                 toast.show(`Match agrupado aceptado (${sug.movs_lado_n.length} ↔ 1)`, "ok")
               }}
               onRechazar={(id) => {
-                setSugerenciasRechazadas(new Set([...sugerenciasRechazadas, id]))
+                if(!saveLock.current && !runLock.current && !sugerenciasAceptadas.has(id)) setSugerenciasRechazadas(prev=>new Set([...prev,id]))
               }}
             />
           )}
@@ -867,12 +839,14 @@ export default function NuevaConciliacionPage() {
             <EditorAjustes ajustes={ajustes} onChange={setAjustes} />
           )}
 
+          {tab === "decisiones" && <DecisionesMotorView resultado={resultado} />}
+
           {tab === "movimientos" && (
             <div className="space-y-3">
               <div className="flex gap-1 border-b border-ink-200 overflow-x-auto">
                 <Tab active={tabMovs === "pend_cmp"} onClick={() => setTabMovs("pend_cmp")}>Pend. compañía ({resultado.resumen.pendientes_compania})</Tab>
                 <Tab active={tabMovs === "pend_cont"} onClick={() => setTabMovs("pend_cont")}>Pend. contraparte ({resultado.resumen.pendientes_contraparte})</Tab>
-                <Tab active={tabMovs === "conciliados"} onClick={() => setTabMovs("conciliados")}>Conciliados ({resultado.resumen.conciliados})</Tab>
+                <Tab active={tabMovs === "conciliados"} onClick={() => setTabMovs("conciliados")}>Conciliados ({resultado.movimientos.filter(m=>m.estado==="conciliado").length} mov.)</Tab>
                 <Tab active={tabMovs === "dif_cambio"} onClick={() => setTabMovs("dif_cambio")}>Dif. cambio ({resultado.resumen.conciliados_dif_ars})</Tab>
                 <Tab active={tabMovs === "dif_real"} onClick={() => setTabMovs("dif_real")}>Dif. real ({resultado.resumen.conciliados_dif_real})</Tab>
                 <Tab active={tabMovs === "ajustes_propios"} onClick={() => setTabMovs("ajustes_propios")}>Ajustes propios</Tab>

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { conciliar } from "@/lib/motor-conciliacion"
+import { conciliar, aceptarAgrupacion } from "@/lib/motor-conciliacion"
 import type { MovimientoNorm, PlantillaProveedor, ConstructorClave } from "@/types"
 
 // ─── Helpers de fixtures ──────────────────────────────────────────────────────
@@ -156,7 +156,7 @@ describe("Motor — match por clave (nivel 1)", () => {
     expect(c1.diferencia_ars).toBeCloseTo(-10, 2)
   })
 
-  it("no hace match doble — el segundo movimiento queda pendiente", () => {
+  it("no hace match arbitrario — duplicados indistinguibles quedan pendientes", () => {
     const movs: MovimientoNorm[] = [
       movClave({ id_unico: "c1", origen: "compania",    tipo_original: "FAC", importe_ars: 100000, comprobante: "0001-0001" }),
       movClave({ id_unico: "c2", origen: "compania",    tipo_original: "FAC", importe_ars: 100000, comprobante: "0001-0001" }),
@@ -165,9 +165,9 @@ describe("Motor — match por clave (nivel 1)", () => {
     const r = conciliar(movs, plantilla())
     const conciliados = r.movimientos.filter(m => m.estado === "conciliado")
     const pendientes  = r.movimientos.filter(m => m.estado === "pendiente")
-    // Solo un match posible: una factura de compania con x1, la otra pendiente
-    expect(conciliados.length).toBe(2) // par conciliado
-    expect(pendientes.length).toBe(1)  // uno sin par
+    // D003: no se selecciona un duplicado por orden de entrada.
+    expect(conciliados.length).toBe(0)
+    expect(pendientes.length).toBe(3)
   })
 
   it("clave vacia no matchea (movimiento sin comprobante en raw)", () => {
@@ -435,4 +435,103 @@ describe("Motor — resumen de conciliación", () => {
     expect(r.movimientos.length).toBe(0)
     expect(r.sugerencias_agrupadas.length).toBe(0)
   })
+})
+
+describe("D003 — seguridad de coincidencias individuales",()=>{
+  const pago=(id:string,origen:"compania"|"contraparte",importe_ars:number,extra:Partial<MovimientoNorm>={})=>mov({id_unico:id,origen,tipo_original:"PAGO",importe_ars,...extra})
+  it("no cruza monedas explícitas",()=>{
+    expect(conciliar([pago("a","compania",100),pago("b","contraparte",100,{moneda:"USD",importe_usd:100})],plantilla()).decisiones).toHaveLength(0)
+  })
+  it("no equipara signos opuestos",()=>{
+    expect(conciliar([pago("a","compania",100),pago("b","contraparte",-100)],plantilla()).decisiones).toHaveLength(0)
+  })
+  it("no ignora USD discrepante con ARS igual",()=>{
+    expect(conciliar([pago("a","compania",100,{importe_usd:10}),pago("b","contraparte",100,{importe_usd:20})],plantilla()).decisiones).toHaveLength(0)
+  })
+  it("no selecciona por orden cuando hay empate de fecha",()=>{
+    expect(conciliar([pago("a","compania",100),pago("b","contraparte",100),pago("c","contraparte",100)],plantilla()).decisiones).toHaveLength(0)
+  })
+  it("elige el único duplicado de clave con importe correcto sin depender del orden",()=>{
+    const rows=[movClave({id_unico:"a",origen:"compania",tipo_original:"FAC",importe_ars:100,comprobante:"F1"}),movClave({id_unico:"b",origen:"contraparte",tipo_original:"FC",importe_ars:200,comprobante:"F1"}),movClave({id_unico:"c",origen:"contraparte",tipo_original:"FC",importe_ars:100,comprobante:"F1"})]
+    for(const input of [rows,[...rows].reverse()])expect(conciliar(input,plantilla()).decisiones[0]?.mov_contraparte_id_unico).toBe("c")
+  })
+  it("no acepta fecha inválida",()=>{
+    expect(conciliar([pago("a","compania",100,{fecha:new Date(NaN)}),pago("b","contraparte",100)],plantilla()).decisiones).toHaveLength(0)
+  })
+})
+
+describe("D003 — grupos sin reutilización y con certeza monetaria",()=>{
+  const p=(id:string,origen:"compania"|"contraparte",importe_ars:number,extra:Partial<MovimientoNorm>={})=>mov({id_unico:id,origen,tipo_original:"PAGO",importe_ars,...extra})
+  it("detecta un grupo inequívoco en ambas orientaciones",()=>{
+    for(const lado of ["compania","contraparte"] as const){
+      const otro=lado==="compania"?"contraparte":"compania"
+      const rows=[p("a",lado,60),p("b",lado,40),p("c",otro,100)]
+      const r=conciliar(rows,plantilla())
+      expect(r.sugerencias_agrupadas).toHaveLength(1)
+      expect(r.sugerencias_agrupadas[0].movs_lado_n).toEqual(["a","b"])
+      expect(r.sugerencias_agrupadas[0].mov_lado_1).toBe("c")
+      expect(conciliar([...rows].reverse(),plantilla()).sugerencias_agrupadas).toEqual(r.sugerencias_agrupadas)
+    }
+  })
+  it("descarta grupos que compiten por las mismas filas",()=>{
+    expect(conciliar([p("a","compania",60),p("b","compania",40),p("c","contraparte",100),p("d","contraparte",100)],plantilla()).sugerencias_agrupadas).toHaveLength(0)
+  })
+  it("descarta combinaciones alternativas para el mismo objetivo",()=>{
+    expect(conciliar([p("a","compania",60),p("b","compania",40),p("c","compania",40),p("d","contraparte",100)],plantilla()).sugerencias_agrupadas).toHaveLength(0)
+  })
+  it("no agrupa signos opuestos, monedas incompatibles o fechas ausentes",()=>{
+    for(const extra of [{importe_ars:-60},{moneda:"USD" as const,importe_usd:60},{fecha:null}]){
+      expect(conciliar([p("a","compania",60,extra),p("b","compania",40),p("c","contraparte",100)],plantilla()).sugerencias_agrupadas).toHaveLength(0)
+    }
+  })
+  it("exige que el total USD también coincida",()=>{
+    const rows=[p("a","compania",60,{importe_usd:6}),p("b","compania",40,{importe_usd:4}),p("c","contraparte",100,{importe_usd:11})]
+    expect(conciliar(rows,plantilla()).sugerencias_agrupadas).toHaveLength(0)
+  })
+})
+
+describe("D004 decision evidence",()=>{
+ it("records actual rule, tolerance and reciprocal uniqueness",()=>{
+  const r=conciliar([movClave({id_unico:"a",origen:"compania",tipo_original:"FAC",importe_ars:100,comprobante:"A"}),movClave({id_unico:"b",origen:"contraparte",tipo_original:"FC",importe_ars:100,comprobante:"A"}),movClave({id_unico:"c",origen:"contraparte",tipo_original:"FC",importe_ars:200,comprobante:"A"})],plantilla())
+  expect(r.decisiones[0].evidencia).toMatchObject({regla_id:"factura",tolerancia_ars:1,tolerancia_usd:0.01,unicidad_reciproca:true,ventana_dias:null})
+  expect(r.decisiones[0].candidatos_descartados).toEqual([{id:"c",motivo:"importe_fuera_de_tolerancia"}])
+ })
+})
+
+describe("D005 — incomplete group search fails closed",()=>{
+ const p=(id:string,origen:"compania"|"contraparte",importe_ars:number)=>mov({id_unico:id,origen,tipo_original:"PAGO",importe_ars})
+ it("suppresses reverse suggestions when the opposite search exceeds the row cap",()=>{
+  const rows=[p("target","compania",100),p("x1","contraparte",60),p("x2","contraparte",40),...Array.from({length:25},(_,i)=>p("extra"+i,"compania",1000+i*10))]
+  for(const input of [rows,[...rows].reverse()]) expect(conciliar(input,plantilla()).sugerencias_agrupadas).toHaveLength(0)
+ })
+ it("suppresses earlier candidate when a later search exhausts its node budget",()=>{
+  const rows=[p("small1","compania",60),p("small2","compania",40),...Array.from({length:23},(_,i)=>p("large"+i,"compania",1000+i*10)),p("a-small","contraparte",100),p("z-large","contraparte",100000)]
+  expect(conciliar(rows,plantilla()).sugerencias_agrupadas).toHaveLength(0)
+ })
+})
+
+describe("D005 accepted group evidence and summary",()=>{
+ const p=(id:string,origen:"compania"|"contraparte",importe_ars:number)=>mov({id_unico:id,origen,tipo_original:"PAGO",importe_ars})
+ it("counts one group and three movements, leaves the original immutable",()=>{
+  const r=conciliar([p("a","compania",60),p("b","compania",40),p("c","contraparte",100)],plantilla())
+  const id=r.sugerencias_agrupadas[0].id_unico
+  const before=JSON.stringify(r)
+  const n=aceptarAgrupacion(r,id,new Set())!
+  expect(n.resumen).toMatchObject({conciliados:1,coincidencias_individuales:0,grupos_conciliados:1,movimientos_conciliados:3,pendientes_compania:0,pendientes_contraparte:0})
+  expect(JSON.stringify(r)).toBe(before)
+  expect(aceptarAgrupacion(n,id,new Set([id]))).toBeNull()
+  expect(aceptarAgrupacion(n,id,new Set())).toBeNull()
+ })
+ it("counts an independent pair plus a group without fractional totals",()=>{
+  const r=conciliar([p("a","compania",60),p("b","compania",40),p("c","contraparte",100),p("d","compania",200),p("e","contraparte",200)],plantilla())
+  const n=aceptarAgrupacion(r,r.sugerencias_agrupadas[0].id_unico,new Set())!
+  expect(n.resumen).toMatchObject({conciliados:2,coincidencias_individuales:1,grupos_conciliados:1,movimientos_conciliados:5})
+ })
+ it("rejects unknown or overlapping already matched groups",()=>{
+  const r=conciliar([p("a","compania",60),p("b","compania",40),p("c","contraparte",100)],plantilla())
+  expect(aceptarAgrupacion(r,"missing",new Set())).toBeNull()
+  const id=r.sugerencias_agrupadas[0].id_unico
+  const modified={...r,movimientos:r.movimientos.map(m=>m.id_unico==="a"?{...m,estado:"conciliado" as const}:m)}
+  expect(aceptarAgrupacion(modified,id,new Set())).toBeNull()
+ })
 })

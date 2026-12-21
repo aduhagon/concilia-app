@@ -36,6 +36,8 @@ export type MapeoContraparte = {
   tipo: string
   comprobante: string
   importe: string
+  importe_usd?: string | null
+  importe_usd_invertir?: boolean
   moneda?: string | null
   descripcion?: string | null
   importe_a_favor_cliente?: string | null
@@ -126,6 +128,9 @@ export type ResultadoConciliacion = {
     total_compania: number
     total_contraparte: number
     conciliados: number
+    coincidencias_individuales?: number
+    grupos_conciliados?: number
+    movimientos_conciliados?: number
     conciliados_dif_ars: number
     conciliados_dif_real: number
     pendientes_compania: number
@@ -203,4 +208,5 @@ export type PapelConciliacion = {
   diferencia_sin_explicar_ars: number
   diferencia_sin_explicar_usd: number
   composicion: ComposicionDiferencia
+  control_integridad?: { saldos: { compania_ars: number; compania_usd: number; contraparte_ars: number; contraparte_usd: number }; ajustes_invalidos: string[]; arrastres: string[]; ok: boolean }
 }

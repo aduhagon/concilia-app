@@ -78,6 +78,7 @@ CREATE TABLE public.plantillas_proveedor(id uuid PRIMARY KEY,contraparte_id uuid
 INSERT INTO public.plantillas_proveedor VALUES('83000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000001','{"tolerancia_importe":1}','[{"id":"pago","tipo_compania":["PAGO"],"tipo_contraparte":["PAGO"],"metodo_match":"importe_fecha","tolerancia_importe_override":0.01}]');
 GRANT SELECT,UPDATE ON public.plantillas_proveedor TO service_role;
 \ir legacy-trigger-fixture.sql
+\ir historical-read-fixture.sql
 \ir migration-package.sql
 DO $verify$ BEGIN
  IF EXISTS(SELECT 1 FROM baseline_evidence b FULL JOIN public.conciliaciones c USING(id) WHERE b.payload IS DISTINCT FROM to_jsonb(c)) THEN RAISE EXCEPTION 'Historical header changed'; END IF;
@@ -236,3 +237,21 @@ END $test$;
 RESET ROLE;
 ROLLBACK;
 SELECT 'D005 PASS: actual consolidated save overrides forged client summary and preserves transactional evidence' AS evidence;
+
+-- Read actual policy shape after migration, not a service-role bypass.
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000001',false);
+DO $read$ BEGIN
+ IF (SELECT count(*) FROM public.conciliaciones)<>3 OR (SELECT count(*) FROM public.conciliaciones WHERE periodo_id IS NULL)<>1 OR (SELECT count(*) FROM public.firmas_conciliacion)<>2 OR (SELECT count(*) FROM public.conciliacion_historial)<>2 THEN RAISE EXCEPTION 'Authorized historical read incomplete'; END IF;
+ IF has_table_privilege('authenticated','public.conciliaciones','UPDATE') THEN RAISE EXCEPTION 'Historical direct write available'; END IF;
+END $read$;
+SELECT set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000003',false);
+DO $read$ BEGIN
+ IF EXISTS(SELECT 1 FROM public.conciliaciones) OR EXISTS(SELECT 1 FROM public.firmas_conciliacion) OR EXISTS(SELECT 1 FROM public.conciliacion_historial) THEN RAISE EXCEPTION 'Cross-group historical read'; END IF;
+END $read$;
+SELECT set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000005',false);
+DO $read$ BEGIN
+ IF EXISTS(SELECT 1 FROM public.conciliaciones) OR EXISTS(SELECT 1 FROM public.firmas_conciliacion) OR EXISTS(SELECT 1 FROM public.conciliacion_historial) THEN RAISE EXCEPTION 'Inactive historical read'; END IF;
+END $read$;
+RESET ROLE;
+SELECT 'D005 PASS: authenticated historical read preserved and cross-group/inactive access denied' AS evidence;

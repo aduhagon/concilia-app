@@ -1,0 +1,15 @@
+# D005 — Consolidated acceptance evidence / decision record
+Date: 2026-12-20 Argentina. Candidate tested: 8f4208b0ffa431aef3ec77a2360ade9454a6ac79.
+CI: https://github.com/aduhagon/concilia-app/actions/runs/50698532506 ; application job 156441823180, postgres job 156441823637. Both successful. Logs independently reviewed.
+## Evidence
+- Vitest 158/158, 14 files. Production dependency audit reported zero known vulnerabilities. Build/typecheck successful.
+- Synthetic accounting pilot: six XLSX rows, one pair, one accepted group, one classified pending; independent opening 1000/1000, closing 1325/1300, explained 25, residual zero.
+- Chromium: two XLSX uploads, four movements, two decisions, source SHA-256 and atomic save; bad password denied, operator closure, independent supervisor approval, controlled reopening and retained historical signatures.
+- PostgreSQL: exact consolidated package, historical header preservation, authenticated historical reads and cross-group/inactive denial; synthetic restore verified data hashes, policies, grants, triggers and denied transitions. Same disposable cluster, not real production recovery.
+- Static analysis inventory: 105 findings (60 errors, 45 warnings); CI reports findings but does not enforce clean lint. Materiality review remains open.
+## Acceptance mapping (not user acceptance)
+U01/U04 synthetic partial evidence; U02/U03 automated motor evidence, representative labels pending; U05 automated regression, human acceptance pending; U06 SQL atomicity/concurrency evidence, representative retry pending; U07 browser evidence; U08 synthetic SQL access evidence, actual policy parity pending; U09 SQL closure evidence, expected-account completeness criterion pending; U10 synthetic historical read passed, actual export and totals pending; U11 synthetic restore passed, real recovery pending; U12 human desktop/mobile review pending.
+## Release decision: NO-GO
+Remaining gates: representative anonymized bilateral ledgers with independently calculated outcomes and responsible accounting signoff; full production schema/RLS/RPC parity and migration registry; independent actual backup recovery including Auth/storage and RPO/RTO; static finding materiality; explicit acceptance of frozen scope (no closed-period reopening, manual expected-account completeness, no historical period backfill, no integral post-reopening editing); final authorization.
+Backup availability is documented separately, not proof of recoverability. Three storage objects require private backup; do not upload customer data or secrets to this public repository. No production restore, migration, deployment, main merge or new infrastructure authorized. If isolated actual recovery cannot be performed with existing resources, stop and obtain a decision rather than weakening the gate.
+Manual and acceptance protocol already exist: d005-manual-funcional.md and d005-acceptance.md. This record supersedes stale CI-pending annotations only for the exact tested candidate; it does not supersede release criteria. Documentation-only commit, no runtime changes.

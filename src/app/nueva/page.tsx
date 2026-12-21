@@ -2,7 +2,7 @@
 
 export const dynamic = "force-dynamic"
 
-import { useEffect, useState, useMemo, useRef } from "react"
+import { useEffect, useLayoutEffect, useState, useMemo, useRef } from "react"
 import { useRouter } from "next/navigation"
 import { supabase } from "@/lib/supabase-client"
 import { useUser } from "@/lib/user-context"
@@ -63,7 +63,9 @@ export default function NuevaConciliacionPage() {
     company:archivoCmp,counterparty:archivoCont,template:plantilla,account:cuentaProveedorId,party:contraparteId,period:periodoLabel,group:grupoId
   } : null
   const latestInputs=useRef(currentInputs)
-  latestInputs.current=currentInputs
+  useLayoutEffect(() => {
+    latestInputs.current = currentInputs
+  }, [currentInputs])
   const resultado=sameExecutionInputs(executionInputs,currentInputs)?resultadoBruto:null
   const executionCounts=useRef({company:0,counterparty:0})
   const runLock=useRef(false)
@@ -165,7 +167,7 @@ export default function NuevaConciliacionPage() {
       setUltimaScope(balanceScope)
     })
     return ()=>{cancelled=true}
-  }, [grupoId,contraparteId,cuentaProveedorId,periodoLabel])
+  }, [grupoId,contraparteId,cuentaProveedorId,periodoLabel,balanceScope])
 
   function copiarDeAnterior() {
     if (!ultimaVigente || saveLock.current || runLock.current) return

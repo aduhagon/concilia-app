@@ -24,16 +24,25 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   const [cargando, setCargando] = useState(true)
 
   useEffect(() => {
+    let disposed = false
+    let generation = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
     async function cargar() {
+      const current = ++generation
+      const isCurrent = () => !disposed && current === generation
       try {
         const { data: { user } } = await supabase.auth.getUser()
+        if (!isCurrent()) return
         if (!user) { setUsuario(null); return }
 
         const { data, error } = await supabase
           .from("usuarios")
           .select("nombre, email, rol, grupo_id, grupos_trabajo(nombre)")
           .eq("id", user.id)
+          .eq("activo", true)
           .maybeSingle()
+
+        if (!isCurrent()) return
 
         if (error) {
           console.error("[user-context] error al leer usuario:", error)
@@ -55,20 +64,35 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
           grupo_nombre: (data.grupos_trabajo as any)?.nombre ?? "",
         })
       } catch (e) {
+        if (!isCurrent()) return
         console.error("[user-context] error inesperado:", e)
         setUsuario(null)
       } finally {
-        setCargando(false)
+        if (isCurrent()) setCargando(false)
       }
     }
 
     cargar()
 
     // Actualizar cuando cambia la sesión (login/logout)
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(() => {
-      cargar()
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+      if (disposed) return
+      generation++
+      if (timer !== undefined) clearTimeout(timer)
+      if (event === "SIGNED_OUT") {
+        setUsuario(null)
+        setCargando(false)
+        return
+      }
+      // Defer Supabase calls until the auth callback has released its lock.
+      timer = setTimeout(() => { void cargar() }, 0)
     })
-    return () => subscription.unsubscribe()
+    return () => {
+      disposed = true
+      generation++
+      if (timer !== undefined) clearTimeout(timer)
+      subscription.unsubscribe()
+    }
   }, [])
 
   return (

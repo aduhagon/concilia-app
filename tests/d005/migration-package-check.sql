@@ -77,6 +77,7 @@ INSERT INTO public.super_admins VALUES ('90000000-0000-0000-0000-000000000001');
 CREATE TABLE public.plantillas_proveedor(id uuid PRIMARY KEY,contraparte_id uuid,config jsonb NOT NULL,reglas_tipos jsonb NOT NULL);
 INSERT INTO public.plantillas_proveedor VALUES('83000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000001','{"tolerancia_importe":1}','[{"id":"pago","tipo_compania":["PAGO"],"tipo_contraparte":["PAGO"],"metodo_match":"importe_fecha","tolerancia_importe_override":0.01}]');
 GRANT SELECT,UPDATE ON public.plantillas_proveedor TO service_role;
+\ir legacy-trigger-fixture.sql
 \ir migration-package.sql
 DO $verify$ BEGIN
  IF EXISTS(SELECT 1 FROM baseline_evidence b FULL JOIN public.conciliaciones c USING(id) WHERE b.payload IS DISTINCT FROM to_jsonb(c)) THEN RAISE EXCEPTION 'Historical header changed'; END IF;
@@ -227,6 +228,7 @@ BEGIN
  EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
  IF EXISTS(SELECT 1 FROM public.conciliaciones WHERE id=rid) THEN RAISE EXCEPTION 'Tolerance rejection left partial save'; END IF;
  IF public.d002_guardar_conciliacion(rid,actor,h,a,m,g,'[]') IS DISTINCT FROM rid THEN RAISE EXCEPTION 'Save id mismatch'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.contrapartes cp JOIN public.conciliaciones c ON c.contraparte_id=cp.id WHERE c.id=rid AND cp.prox_conciliacion=(c.created_at+interval '1 month')::date AND cp.prox_alerta=(c.created_at+interval '7 days')::date) THEN RAISE EXCEPTION 'Legacy deadline trigger incompatible'; END IF;
  SELECT resumen INTO r FROM public.conciliaciones WHERE id=rid;
  IF r IS NULL OR r ? 'forged' OR NOT r @> '{"total_compania":2,"total_contraparte":1,"conciliados":1,"coincidencias_individuales":0,"grupos_conciliados":1,"movimientos_conciliados":3,"pendientes_compania":0,"pendientes_contraparte":0,"saldo_compania_ars":100,"saldo_contraparte_ars":100,"diferencia_final_ars":0}'::jsonb THEN RAISE EXCEPTION 'Client summary persisted or mismatch: %',r; END IF;
  IF (SELECT count(*) FROM public.movimientos WHERE conciliacion_id=rid)<>3 OR (SELECT count(*) FROM public.archivos_fuente WHERE conciliacion_id=rid)<>2 OR (SELECT count(*) FROM public.matches_agrupados WHERE conciliacion_id=rid)<>1 OR (SELECT count(*) FROM public.audit_log WHERE entidad_id=rid AND accion='conciliacion_creada')<>1 THEN RAISE EXCEPTION 'Save evidence incomplete'; END IF;

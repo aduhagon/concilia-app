@@ -79,6 +79,16 @@ INSERT INTO public.plantillas_proveedor VALUES('83000000-0000-0000-0000-00000000
 GRANT SELECT,UPDATE ON public.plantillas_proveedor TO service_role;
 \ir legacy-trigger-fixture.sql
 \ir historical-read-fixture.sql
+-- Minimal synthetic Storage catalog, actual legacy permissive policy shape.
+CREATE SCHEMA storage;
+CREATE TABLE storage.objects(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),bucket_id text NOT NULL,name text NOT NULL,UNIQUE(bucket_id,name));
+ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
+GRANT USAGE ON SCHEMA storage TO anon,authenticated;
+GRANT SELECT,INSERT,UPDATE ON storage.objects TO anon,authenticated;
+CREATE POLICY allow_read_assets ON storage.objects FOR SELECT TO anon,authenticated USING(bucket_id='assets');
+CREATE POLICY allow_upload_assets ON storage.objects FOR INSERT TO anon,authenticated WITH CHECK(bucket_id='assets');
+CREATE POLICY allow_update_assets ON storage.objects FOR UPDATE TO anon,authenticated USING(bucket_id='assets');
+INSERT INTO storage.objects(bucket_id,name) VALUES ('assets','20000000-0000-0000-0000-000000000001/logo.png'),('assets','20000000-0000-0000-0000-000000000002/logo.png');
 \ir migration-package.sql
 DO $verify$ BEGIN
  IF EXISTS(SELECT 1 FROM baseline_evidence b FULL JOIN public.conciliaciones c USING(id) WHERE b.payload IS DISTINCT FROM to_jsonb(c)) THEN RAISE EXCEPTION 'Historical header changed'; END IF;
@@ -255,3 +265,43 @@ DO $read$ BEGIN
 END $read$;
 RESET ROLE;
 SELECT 'D005 PASS: authenticated historical read preserved and cross-group/inactive access denied' AS evidence;
+
+-- All operations test RLS with grants still present, not a privilege-only denial.
+BEGIN;
+SET ROLE anon;
+DO $assets$ BEGIN
+ IF (SELECT count(*) FROM storage.objects)<>2 THEN RAISE EXCEPTION 'Public branding reads changed'; END IF;
+ BEGIN INSERT INTO storage.objects(bucket_id,name) VALUES ('assets','20000000-0000-0000-0000-000000000001/bg.png'); RAISE EXCEPTION 'Anonymous upload allowed'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ UPDATE storage.objects SET name=name;
+ IF FOUND THEN RAISE EXCEPTION 'Anonymous overwrite allowed'; END IF;
+END $assets$;
+RESET ROLE;
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000001',true);
+DO $assets$ BEGIN
+ BEGIN INSERT INTO storage.objects(bucket_id,name) VALUES ('assets','20000000-0000-0000-0000-000000000001/bg.png'); RAISE EXCEPTION 'Operator upload allowed'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ UPDATE storage.objects SET name=name; IF FOUND THEN RAISE EXCEPTION 'Operator overwrite allowed'; END IF;
+END $assets$;
+RESET ROLE;
+UPDATE public.usuarios SET rol='admin' WHERE id='10000000-0000-0000-0000-000000000002';
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000002',true);
+DO $assets$ BEGIN
+ INSERT INTO storage.objects(bucket_id,name) VALUES ('assets','20000000-0000-0000-0000-000000000001/bg.png');
+ INSERT INTO storage.objects(bucket_id,name) VALUES ('assets','20000000-0000-0000-0000-000000000001/logo.png') ON CONFLICT(bucket_id,name) DO UPDATE SET name=excluded.name;
+ BEGIN INSERT INTO storage.objects(bucket_id,name) VALUES ('assets','20000000-0000-0000-0000-000000000002/bg.png'); RAISE EXCEPTION 'Cross-group upload allowed'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ UPDATE storage.objects SET name=name WHERE name='20000000-0000-0000-0000-000000000002/logo.png';
+ IF FOUND THEN RAISE EXCEPTION 'Cross-group overwrite allowed'; END IF;
+ BEGIN UPDATE storage.objects SET name='20000000-0000-0000-0000-000000000002/bg.png' WHERE name='20000000-0000-0000-0000-000000000001/bg.png'; RAISE EXCEPTION 'Cross-group move allowed'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $assets$;
+RESET ROLE;
+UPDATE public.usuarios SET activo=false WHERE id='10000000-0000-0000-0000-000000000002';
+SET ROLE authenticated;
+DO $assets$ BEGIN
+ UPDATE storage.objects SET name=name;
+ IF FOUND THEN RAISE EXCEPTION 'Inactive admin overwrite allowed'; END IF;
+ BEGIN INSERT INTO storage.objects(bucket_id,name) VALUES ('assets','20000000-0000-0000-0000-000000000001/new.png'); RAISE EXCEPTION 'Inactive admin upload allowed'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $assets$;
+RESET ROLE;
+ROLLBACK;
+SELECT 'D005 PASS: branding reads public; only active own-group admin upload/upsert; anonymous/operator/cross-group/inactive writes denied' AS evidence;

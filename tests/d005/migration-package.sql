@@ -669,4 +669,14 @@ BEGIN
 END $guard$;
 CREATE TRIGGER d005_verify_decision_group_overlap BEFORE INSERT OR UPDATE ON public.motor_decisiones FOR EACH ROW EXECUTE FUNCTION public.d005_verify_decision_group_overlap();
 
+-- D005 assets: existing public branding reads remain (login needs them).
+-- Upload/overwrite only by active administrators in their own group folder.
+DROP POLICY allow_upload_assets ON storage.objects;
+DROP POLICY allow_update_assets ON storage.objects;
+CREATE POLICY allow_upload_assets ON storage.objects FOR INSERT TO authenticated
+WITH CHECK (bucket_id='assets' AND (SELECT public.get_mi_rol())='admin' AND split_part(name,'/',1)=(SELECT public.get_mi_grupo_id())::text AND position('/' in name)>0);
+CREATE POLICY allow_update_assets ON storage.objects FOR UPDATE TO authenticated
+USING (bucket_id='assets' AND (SELECT public.get_mi_rol())='admin' AND split_part(name,'/',1)=(SELECT public.get_mi_grupo_id())::text AND position('/' in name)>0)
+WITH CHECK (bucket_id='assets' AND (SELECT public.get_mi_rol())='admin' AND split_part(name,'/',1)=(SELECT public.get_mi_grupo_id())::text AND position('/' in name)>0);
+
 COMMIT;

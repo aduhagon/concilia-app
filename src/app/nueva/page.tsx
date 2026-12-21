@@ -24,7 +24,6 @@ import EditorSaldos from "@/components/EditorSaldos"
 import EditorAjustes from "@/components/EditorAjustes"
 import ClasificadorPendientes from "@/components/ClasificadorPendientes"
 import PapelConciliacionView from "@/components/PapelConciliacionView"
-import { usePersistedState } from "@/lib/use-persisted-state"
 import { useShortcuts } from "@/lib/use-shortcuts"
 import { useToast } from "@/components/Toast"
 
@@ -39,20 +38,40 @@ const SALDOS_VACIOS: SaldosBilaterales = {
   tc_cierre: 0,
 }
 
+// Financial drafts are transient: never recover unscoped legacy browser data.
+const LEGACY_DRAFT_KEYS = ["nueva-cuenta-proveedor-id","nueva-contraparte-id","nueva-periodo","nueva-saldos","nueva-clasif","nueva-ajustes","nueva-firma","nueva-aprob"]
+function useDraftState<T>(initial: T): [T, (v: T | ((prev: T) => T)) => void, () => void] {
+  const [state, setState] = useState<T>(initial)
+  return [state, setState, () => setState(initial)]
+}
+
 export default function NuevaConciliacionPage() {
+  const { usuario, cargando } = useUser()
+  useEffect(() => {
+    try {
+      for (const key of LEGACY_DRAFT_KEYS) localStorage.removeItem(key)
+    } catch {
+      // Storage may be unavailable. Never read or write draft values.
+    }
+  }, [])
+  if (cargando || !usuario) return <div className="px-6 py-6">Sesión requerida para conciliar.</div>
+  return <NuevaConciliacionSession key={JSON.stringify([usuario.id, usuario.grupo_id])} />
+}
+
+function NuevaConciliacionSession() {
   const { usuario } = useUser()
   const [contrapartes, setContrapartes] = useState<Contraparte[]>([])
   const [cuentasCargadas, setCuentasProveedor] = useState<CuentaProveedor[]>([])
   const [cuentasScope, setCuentasScope] = useState("")
   const [plantillaScope, setPlantillaScope] = useState("")
-  const [cuentaProveedorId, setCuentaProveedorId, clearCuentaProveedorId] = usePersistedState<string>("nueva-cuenta-proveedor-id", "")
-  const [contraparteId, setContraparteId, clearContraparteId] = usePersistedState<string>("nueva-contraparte-id", "")
-  const [periodoLabel, setPeriodoLabel, clearPeriodo] = usePersistedState<string>("nueva-periodo", "")
-  const [saldos, setSaldos, clearSaldos] = usePersistedState<SaldosBilaterales>("nueva-saldos", SALDOS_VACIOS)
-  const [clasificacion, setClasificacion, clearClasif] = usePersistedState<ClasificacionPendientes>("nueva-clasif", {})
-  const [ajustes, setAjustes, clearAjustes] = usePersistedState<AjusteManual[]>("nueva-ajustes", [])
-  const [firmadoPor, setFirmadoPor, clearFirma] = usePersistedState<string>("nueva-firma", "")
-  const [aprobadoPor, setAprobadoPor, clearAprob] = usePersistedState<string>("nueva-aprob", "")
+  const [cuentaProveedorId, setCuentaProveedorId, clearCuentaProveedorId] = useDraftState<string>("")
+  const [contraparteId, setContraparteId, clearContraparteId] = useDraftState<string>("")
+  const [periodoLabel, setPeriodoLabel, clearPeriodo] = useDraftState<string>("")
+  const [saldos, setSaldos, clearSaldos] = useDraftState<SaldosBilaterales>(SALDOS_VACIOS)
+  const [clasificacion, setClasificacion, clearClasif] = useDraftState<ClasificacionPendientes>({})
+  const [ajustes, setAjustes, clearAjustes] = useDraftState<AjusteManual[]>([])
+  const [firmadoPor, setFirmadoPor, clearFirma] = useDraftState<string>("")
+  const [aprobadoPor, setAprobadoPor, clearAprob] = useDraftState<string>("")
 
   const grupoId = usuario?.grupo_id ?? null
   const selectionScope = JSON.stringify([grupoId, contraparteId])
@@ -475,7 +494,7 @@ export default function NuevaConciliacionPage() {
           <h1 className="h-page">Nueva conciliación</h1>
           {hayBorrador && (
             <div className="text-2xs text-ok mt-1 flex items-center gap-1">
-              <Save size={11} /> Borrador guardado automáticamente
+              <Save size={11} /> Borrador temporal: se pierde al salir o recargar
             </div>
           )}
         </div>

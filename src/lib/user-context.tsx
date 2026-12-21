@@ -75,7 +75,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     cargar()
 
     // Actualizar cuando cambia la sesión (login/logout)
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (disposed) return
       generation++
       if (timer !== undefined) clearTimeout(timer)
@@ -84,6 +84,8 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
         setCargando(false)
         return
       }
+      // Never expose the previous identity while the new session resolves.
+      setUsuario(previous => previous?.id === session?.user.id ? previous : null)
       // Defer Supabase calls until the auth callback has released its lock.
       timer = setTimeout(() => { void cargar() }, 0)
     })

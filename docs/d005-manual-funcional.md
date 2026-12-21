@@ -25,3 +25,5 @@ Si falla una activación, no restablecer una cuenta existente mediante una invit
 Comparador independiente, cobertura automática de cuentas esperadas, recuperación de períodos cerrados, validación completa de RLS real, recuperación productiva y aceptación con datos representativos no se consideran cerrados por este manual.
 
 Los saldos previos se muestran como referencia y requieren copia explícita; nunca se autocompletan ni se reutiliza automáticamente el tipo de cambio anterior. Si falta un saldo, ingresarlo con soporte.
+
+El borrador de Nueva conciliación es temporal por sesión de usuario y organización. No se guarda en el almacenamiento local del navegador; si se recarga la página, se sale de ella o se cambia de sesión, se deberá preparar nuevamente. Una conciliación guardada en el servidor no se afecta por ese cambio. Los borradores locales de versiones anteriores no se recuperan.

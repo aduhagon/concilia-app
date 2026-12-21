@@ -195,7 +195,11 @@ try {
   }
 
   stage="operator login and import"
-  await login(operator);await nav("/nueva")
+  await login(operator)
+  await js("localStorage.setItem('nueva-periodo','LEGACY FOREIGN DRAFT');localStorage.setItem('nueva-saldos','{}')")
+  await nav("/nueva")
+  await waitFor(()=>js("localStorage.getItem('nueva-periodo')===null && localStorage.getItem('nueva-saldos')===null"),"legacy drafts removed")
+  assert.equal(await has("LEGACY FOREIGN DRAFT"),false)
   await waitFor(()=>js("Array.from(document.querySelectorAll('select option')).some(e=>e.value==="+q(cp)+")"),"supplier option")
   await js("(()=>{const e=Array.from(document.querySelectorAll('select')).find(s=>Array.from(s.options).some(o=>o.value==="+q(cp)+"));e.value="+q(cp)+";e.dispatchEvent(new Event('change',{bubbles:true}));return true})()")
   await waitText("Plantilla lista")
@@ -203,6 +207,8 @@ try {
   await click("Texto libre")
   await setInput('input[placeholder="Ej: Mayo 2026, Q1 2026, etc."]',"Diciembre 2026")
   await waitText("Archivos del período")
+  assert.equal(await js("Object.keys(localStorage).some(k=>k.startsWith('nueva-'))"),false,"financial draft must not persist locally")
+  console.log("PASS: legacy browser drafts removed; current draft not persisted")
   for(const label of ["Saldo final Compañía ARS","Saldo final Contraparte ARS"]){
     await js("(()=>{const l=[...document.querySelectorAll('label')].find(e=>e.textContent.trim()==="+q(label)+");const e=l.parentElement.querySelector('input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'250');e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));return true})()")
   }

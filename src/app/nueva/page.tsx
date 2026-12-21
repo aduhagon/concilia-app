@@ -42,7 +42,9 @@ const SALDOS_VACIOS: SaldosBilaterales = {
 export default function NuevaConciliacionPage() {
   const { usuario } = useUser()
   const [contrapartes, setContrapartes] = useState<Contraparte[]>([])
-  const [cuentasProveedor, setCuentasProveedor] = useState<CuentaProveedor[]>([])
+  const [cuentasCargadas, setCuentasProveedor] = useState<CuentaProveedor[]>([])
+  const [cuentasScope, setCuentasScope] = useState("")
+  const [plantillaScope, setPlantillaScope] = useState("")
   const [cuentaProveedorId, setCuentaProveedorId, clearCuentaProveedorId] = usePersistedState<string>("nueva-cuenta-proveedor-id", "")
   const [contraparteId, setContraparteId, clearContraparteId] = usePersistedState<string>("nueva-contraparte-id", "")
   const [periodoLabel, setPeriodoLabel, clearPeriodo] = usePersistedState<string>("nueva-periodo", "")
@@ -53,13 +55,16 @@ export default function NuevaConciliacionPage() {
   const [aprobadoPor, setAprobadoPor, clearAprob] = usePersistedState<string>("nueva-aprob", "")
 
   const grupoId = usuario?.grupo_id ?? null
+  const selectionScope = JSON.stringify([grupoId, contraparteId])
+  const cuentasProveedor = cuentasScope === selectionScope ? cuentasCargadas : []
+  const cuentaVigente = cuentasProveedor.some(c => c.id === cuentaProveedorId)
 
   const [plantilla, setPlantilla] = useState<PlantillaProveedor | null>(null)
   const [archivoCmp, setArchivoCmp] = useState<File | null>(null)
   const [archivoCont, setArchivoCont] = useState<File | null>(null)
   const [resultadoBruto, setResultado] = useState<ResultadoConciliacionConLog | null>(null)
   const [executionInputs, setExecutionInputs] = useState<ExecutionInputs | null>(null)
-  const currentInputs: ExecutionInputs | null = archivoCmp && archivoCont && plantilla ? {
+  const currentInputs: ExecutionInputs | null = archivoCmp && archivoCont && plantilla && grupoId && cuentaVigente && plantillaScope === selectionScope && plantilla.contraparte_id === contraparteId && periodoLabel ? {
     company:archivoCmp,counterparty:archivoCont,template:plantilla,account:cuentaProveedorId,party:contraparteId,period:periodoLabel,group:grupoId
   } : null
   const latestInputs=useRef(currentInputs)
@@ -106,7 +111,9 @@ export default function NuevaConciliacionPage() {
   useEffect(() => {
     let cancelled=false
     setPlantilla(null)
-    if (!contraparteId) {
+    setPlantillaScope("")
+    setCuentasScope("")
+    if (!grupoId || !contraparteId) {
       setPlantilla(null)
       setUltimaConc(null)
       setCuentasProveedor([])
@@ -127,12 +134,14 @@ export default function NuevaConciliacionPage() {
           cuenta_interna: c.cuenta_interna,
           descripcion: c.descripcion,
         })))
+        setCuentasScope(selectionScope)
         if (data?.length === 1) setCuentaProveedorId(data[0].id)
         else setCuentaProveedorId("")
       })
     supabase.from("plantillas_proveedor").select("*").eq("contraparte_id", contraparteId).maybeSingle().then(({ data }) => {
       if(cancelled)return
       if (data) {
+        setPlantillaScope(selectionScope)
         setPlantilla({
           id: data.id,
           contraparte_id: data.contraparte_id,
@@ -146,7 +155,7 @@ export default function NuevaConciliacionPage() {
       }
     })
     return ()=>{cancelled=true}
-  }, [contraparteId])
+  }, [contraparteId, grupoId, selectionScope, setCuentaProveedorId])
 
   // Previous balances are reference data, never silently applied.
   const balanceScope = JSON.stringify([grupoId,contraparteId,cuentaProveedorId,periodoLabel])
@@ -453,7 +462,7 @@ export default function NuevaConciliacionPage() {
 
   const hayBorrador = !!(periodoLabel || saldos.final_compania_ars !== 0 || saldos.tc_cierre !== 0 || ajustes.length > 0 || Object.keys(clasificacion).length > 0)
 
-  const paso1Listo = !!(plantilla && plantilla.contraparte_id===contraparteId && !reglasFaltantes && !mapeoIncompleto && cuentaProveedorId)
+  const paso1Listo = !!(plantilla && plantilla.contraparte_id===contraparteId && !reglasFaltantes && !mapeoIncompleto && cuentaVigente && plantillaScope === selectionScope && grupoId)
   const paso2Listo = paso1Listo && !!(periodoLabel)
   const paso3Listo = paso2Listo && !!(archivoCmp && archivoCont)
   const pasoActivo = !paso1Listo ? 1 : !paso2Listo ? 2 : !paso3Listo ? 3 : resultado ? 4 : 3

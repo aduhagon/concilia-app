@@ -55,24 +55,35 @@ function formatFecha(iso: string) {
 export default function AuditoriaPage() {
   const [registros, setRegistros] = useState<RegistroAuditoria[]>([])
   const [cargando, setCargando] = useState(true)
+  const [errorCarga, setErrorCarga] = useState(false)
+  const [intento, setIntento] = useState(0)
   const [busqueda, setBusqueda] = useState("")
   const [filtroAccion, setFiltroAccion] = useState("")
   const [detalle, setDetalle] = useState<RegistroAuditoria | null>(null)
 
   useEffect(() => {
-    cargar()
-  }, [])
-
-  async function cargar() {
-    setCargando(true)
-    const { data } = await supabase
-      .from("auditoria")
-      .select("*")
-      .order("created_at", { ascending: false })
-      .limit(500)
-    setRegistros(data ?? [])
-    setCargando(false)
-  }
+    let vigente = true
+    async function cargar() {
+      try {
+        const { data, error } = await supabase
+          .from("auditoria")
+          .select("*")
+          .order("created_at", { ascending: false })
+          .limit(500)
+        if (error || !data) throw new Error("No se pudo consultar auditoría")
+        if (vigente) setRegistros(data)
+      } catch {
+        if (vigente) {
+          setRegistros([])
+          setErrorCarga(true)
+        }
+      } finally {
+        if (vigente) setCargando(false)
+      }
+    }
+    void cargar()
+    return () => { vigente = false }
+  }, [intento])
 
   const filtrados = registros.filter(r => {
     const matchBusqueda = !busqueda ||
@@ -113,10 +124,11 @@ export default function AuditoriaPage() {
         <div className="flex items-center gap-2">
           <ShieldCheck className="w-5 h-5 text-ink-500" />
           <h1 className="text-lg font-medium text-ink-900">Log de auditoría</h1>
-          <span className="text-sm text-ink-400 ml-1">({filtrados.length} registros)</span>
+          <span className="text-sm text-ink-400 ml-1">({cargando || errorCarga ? "—" : filtrados.length + " registros mostrados"})</span>
         </div>
         <button
           onClick={exportarCSV}
+          disabled={cargando || errorCarga}
           className="flex items-center gap-1.5 text-sm text-ink-600 border border-ink-200 rounded-md px-3 py-1.5 hover:bg-ink-50 transition"
         >
           <Download className="w-4 h-4" />
@@ -150,8 +162,17 @@ export default function AuditoriaPage() {
       {/* Tabla */}
       {cargando ? (
         <p className="text-sm text-ink-400">Cargando...</p>
+      ) : errorCarga ? (
+        <div role="alert" className="space-y-2 text-sm text-danger">
+          <p>No se pudo consultar el log de auditoría. No se puede confirmar la ausencia de registros.</p>
+          <button className="btn btn-secondary" onClick={() => {
+            setCargando(true)
+            setErrorCarga(false)
+            setIntento(n => n + 1)
+          }}>Reintentar</button>
+        </div>
       ) : filtrados.length === 0 ? (
-        <p className="text-sm text-ink-400">Sin registros.</p>
+        <p className="text-sm text-ink-400">Sin registros en la consulta de los últimos 500 movimientos de auditoría.</p>
       ) : (
         <div className="border border-ink-200 rounded-lg overflow-hidden">
           <table className="w-full text-sm">

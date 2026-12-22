@@ -2,7 +2,7 @@ name: D006 isolated authorization regression
 on:
   push:
     branches: [draft/concilia-d006-stabilization]
-    paths: ['tests/d006/**', '.github/workflows/d006-regression.yml']
+    paths: ['tests/d006/**', 'src/**', '.github/workflows/d006-regression.yml']
 permissions:
   contents: read
 jobs:

@@ -1,0 +1,3 @@
+# D006 regression evidence
+
+2026-12-22. Candidate 8772356939a6288556dfefecfcd27113ed91103e. [Run 51160734162](https://github.com/aduhagon/concilia-app/actions/runs/51160734162): RPC, application and PostgreSQL jobs successful. PostgreSQL logs explicitly report D006 integrated historical access PASS. D005 synthetic recovery and historical access also passed. Catalog inspection confirmed four RPC signatures and referenced column types. Same-group direct reads remain allowed by existing RLS; dashboard role restrictions do not establish per-operator confidentiality. Real Excel, actual production restore, and full authenticated production validation remain pending. No production changes. Subsequent UX commits require new verification.

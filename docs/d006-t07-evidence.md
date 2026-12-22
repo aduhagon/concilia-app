@@ -7,3 +7,7 @@ Siguiente cambio: función compartida de presentación monetaria en ambas vistas
 ## Regresión del helper compartido
 
 Commit acb00129817dd9d0a6e42cb6400ebe671610ed00, workflow 51182311567: postgres 158079688159, application 158079688530, rpc 158079688571, todos success. 189/189 pruebas, incluyendo 13/13 de diferencia-dashboard.test.ts; npm reportó 0 vulnerabilidades; lint 99 (59 errores, 40 advertencias). Browser sintético guardado, cierre, aprobación y reapertura PASS; acceso histórico integrado y fixture RPC PASS. Ambas vistas invocan el helper compartido según revisión de código; comprobación visual específica pendiente. No se modificó producción.
+
+## Auditoría: regresión general
+
+Commit ff97a5d3ca6bee2381782807d8be78e056f0d1c3, workflow 51182981391: application 158082024223, postgres 158082024644, rpc 158082024653 success. 189/189 tests, npm 0 vulnerabilidades reportadas, lint 98 (58 errores, 40 advertencias). Browser guardado/cierre/aprobación/reapertura, acceso histórico integrado y fixture RPC PASS. La regresión general no demuestra específicamente fallo de consulta de auditoría, reintento, exportación bloqueada ni respuesta obsoleta; esos casos siguen pendientes.

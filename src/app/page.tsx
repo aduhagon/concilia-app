@@ -50,6 +50,7 @@ export default function HomePage() {
   const [nombre, setNombre] = useState("")
   const [usuarioId, setUsuarioId] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(false)
 
   const [cuentas, setCuentas] = useState<CuentaOperativo[]>([])
 
@@ -64,7 +65,7 @@ export default function HomePage() {
     async function cargar() {
       try {
         const { data: { user } } = await supabase.auth.getUser()
-        if (!user) return
+        if (!user) { setLoadError(true); return }
 
         const { data: u, error: errUsuario } = await supabase
           .from("usuarios")
@@ -72,8 +73,8 @@ export default function HomePage() {
           .eq("id", user.id)
           .maybeSingle()
 
-        if (errUsuario) { console.error("[home] error al leer usuario:", errUsuario); return }
-        if (!u) { console.error("[home] no se encontró la fila del usuario", user.id); return }
+        if (errUsuario) { console.error("[home] error al leer usuario:", errUsuario); setLoadError(true); return }
+        if (!u) { console.error("[home] no se encontró la fila del usuario", user.id); setLoadError(true); return }
 
         setNombre(u.nombre)
         setRol(u.rol as Rol)
@@ -89,6 +90,7 @@ export default function HomePage() {
         }
       } catch (e) {
         console.error("[home] error inesperado al cargar:", e)
+        setLoadError(true)
       } finally {
         setLoading(false)
       }
@@ -100,7 +102,7 @@ export default function HomePage() {
     const { data, error } = await supabase
       .rpc("get_cuentas_operativo", { p_usuario_id: uid })
 
-    if (error) { console.error("get_cuentas_operativo:", error); return }
+    if (error) { console.error("get_cuentas_operativo:", error); setLoadError(true); return }
 
     const items: CuentaOperativo[] = (data ?? []).map((c: any) => ({
       id: c.id,
@@ -135,7 +137,7 @@ export default function HomePage() {
     const { data, error } = await supabase
       .rpc("get_cuentas_supervision")
 
-    if (error) { console.error("get_cuentas_supervision:", error); return }
+    if (error) { console.error("get_cuentas_supervision:", error); setLoadError(true); return }
 
     let conciliadas = 0, vencidas = 0, pendientes = 0, alertas = 0
 
@@ -159,13 +161,14 @@ export default function HomePage() {
 
   // B: cargar conciliaciones cerradas esperando aprobación, ordenadas por antigüedad
   async function cargarPendientesAprobacion() {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("conciliaciones")
       .select("id, periodo_label, cerrado_fecha, diferencia_final_ars, contrapartes(nombre)")
       .eq("estado", "cerrado_operativo")
       .order("cerrado_fecha", { ascending: true }) // más antiguas primero
       .limit(20)
 
+    if (error) { setLoadError(true); return }
     setPendientesAprobacion(
       (data ?? []).map((c: any) => ({
         id: c.id,
@@ -187,6 +190,10 @@ export default function HomePage() {
     return <div className="text-sm text-ink-400 text-center py-16">Cargando…</div>
   }
 
+  if (loadError || !rol) {
+    return <div className="p-6"><div className="card space-y-3" role="alert"><h1 className="h-section">No pudimos cargar el tablero</h1><p className="text-sm text-ink-600">No se puede confirmar el estado de tus cuentas. Intentá nuevamente.</p><button className="btn btn-primary" onClick={() => window.location.reload()}>Reintentar</button></div></div>
+  }
+
   // ══════════════════════════════════════════════
   // VISTA OPERATIVO — Cola de trabajo priorizada
   // ══════════════════════════════════════════════
@@ -201,7 +208,7 @@ export default function HomePage() {
       <div className="px-6 py-6 space-y-6">
 
         {/* Saludo */}
-        <div className="flex items-end justify-between border-b border-ink-200 pb-6">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-ink-200 pb-6">
           <div>
             <div className="text-2xs uppercase tracking-[0.2em] text-ink-500 mb-2">
               {mesLabel}
@@ -286,14 +293,14 @@ export default function HomePage() {
     <div className="px-6 py-6 space-y-6">
 
       {/* Saludo */}
-      <div className="flex items-end justify-between border-b border-ink-200 pb-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-ink-200 pb-6">
         <div>
           <div className="text-2xs uppercase tracking-[0.2em] text-ink-500 mb-2">
             {mesLabel}
           </div>
           <h1 className="h-page">Hola, {nombre.split(" ")[0]} 👋</h1>
           <p className="text-ink-600 mt-1 text-sm">
-            Resumen del cierre mensual — Grupo MSU
+            Resumen del cierre mensual de tu organización
           </p>
         </div>
         <Link href="/supervisor" className="btn btn-primary">
@@ -350,7 +357,7 @@ export default function HomePage() {
               <Timer size={15} className="text-warn" />
               Esperando tu aprobación
               <span className="text-2xs font-normal bg-warn-light text-warn px-2 py-0.5 rounded-full">
-                {pendientesAprobacion.length}
+                {pendientesAprobacion.length === 20 ? "20+" : pendientesAprobacion.length}
               </span>
             </div>
             <Link href="/supervisor" className="text-2xs text-ink-400 hover:text-accent">
@@ -370,7 +377,7 @@ export default function HomePage() {
                 : diasEspera >= 3 ? "bg-danger-light"
                 : diasEspera >= 1 ? "bg-warn-light"
                 : "bg-ok-light"
-              const difOk = conc.diferencia_final_ars !== null && Math.abs(conc.diferencia_final_ars) < 1
+              const difOk = conc.diferencia_final_ars === 0
 
               return (
                 <Link
@@ -403,7 +410,7 @@ export default function HomePage() {
                     <div className="text-right hidden md:block">
                       <div className="text-2xs text-ink-400">Diferencia</div>
                       <div className={`text-xs font-mono font-semibold ${difOk ? "text-ok" : "text-warn"}`}>
-                        {difOk ? "✓ $0" : conc.diferencia_final_ars !== null ? `$${Math.abs(conc.diferencia_final_ars).toLocaleString("es-AR")}` : "—"}
+                        {difOk ? "✓ $0" : conc.diferencia_final_ars !== null ? `${conc.diferencia_final_ars.toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "—"}
                       </div>
                     </div>
                     {/* Badge de días en espera */}

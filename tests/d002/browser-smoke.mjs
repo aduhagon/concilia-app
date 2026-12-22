@@ -42,6 +42,8 @@ const token = id=>enc({alg:"HS256",typ:"JWT"})+"."+enc({sub:id,role:"authenticat
 const tokens=new Map()
 const authCalls=[], writes=[]
 let reconciliationId=null
+let auditMode="error", auditRequests=0
+const auditFixture={id:1,usuario_email:email(supervisor),accion:"login",tabla_afectada:null,registro_id:null,valor_anterior:null,valor_nuevo:null,observacion:"Synthetic audit recovered",created_at:"2026-12-01T00:00:00Z"}
 const clave={tipo:"visual",operaciones:[{op:"campo",valor:"comprobante"}]}
 const plantilla={
   id:"80000000-0000-0000-0000-000000000001",contraparte_id:cp,
@@ -121,6 +123,13 @@ const server=createServer(async(req,res)=>{
     }
     if(url.pathname.startsWith("/rest/v1/")&&(req.method==="GET"||req.method==="HEAD")){
       if(!id)return response(res,401,{code:"42501",message:"session required"})
+      if(url.pathname==="/rest/v1/auditoria"){
+        auditRequests++
+        const mode=auditMode
+        await sleep(800)
+        if(mode==="error")return response(res,500,{code:"XX000",message:"synthetic audit failure"})
+        return response(res,200,mode==="empty"?[]:[auditFixture])
+      }
       const all=tableRows(url.pathname.split("/").at(-1),url,id)
       const offset=Number(url.searchParams.get("offset")??0),limit=Number(url.searchParams.get("limit")??all.length)
       const data=all.slice(offset,offset+limit)
@@ -334,6 +343,31 @@ try {
   for(const f of read("firmas_conciliacion","conciliacion_id="+lit(id)))assert.ok(content.includes(f.hash_contenido),"PDF retains historical signature hash")
   assert.equal(writes.length,4,"PDF is read-only")
   console.log("D005 PASS: synthetic saved PDF download, reopened state, residual and historical hashes, no writes")
+
+  stage="audit failure and retry"
+  const exportDisabled=()=>js("[...document.querySelectorAll('button')].find(e=>e.innerText.trim()==='Exportar CSV')?.disabled===true")
+  await nav("/auditoria")
+  await waitText("Log de auditoría")
+  await waitText("No se pudo consultar el log de auditoría")
+  assert.equal(await exportDisabled(),true)
+  assert.equal(await has("Sin registros en la consulta"),false)
+  auditMode="empty"
+  await click("Reintentar")
+  await waitFor(exportDisabled,"audit export disabled during retry")
+  await waitText("Sin registros en la consulta")
+  await waitButton("Exportar CSV")
+  assert.equal(await has("No se pudo consultar"),false)
+  auditMode="error"
+  await nav("/auditoria")
+  await waitText("No se pudo consultar el log de auditoría")
+  auditMode="data"
+  await click("Reintentar")
+  await waitText("Synthetic audit recovered")
+  await waitButton("Exportar CSV")
+  assert.equal(await has("No se pudo consultar"),false)
+  assert.ok(auditRequests>=4)
+  assert.equal(writes.length,4)
+  console.log("D006 AUDIT PASS: failure distinct from empty, export blocked during error and retry, recovered data, no writes")
 } catch(e) {
   console.error("Browser smoke failed at",stage,e.message, "browser errors:",browserErrors.slice(-8))
   if(inspectPage) { try{console.error("Synthetic page:",await inspectPage())}catch{} }

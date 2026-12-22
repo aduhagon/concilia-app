@@ -42,7 +42,7 @@ const token = id=>enc({alg:"HS256",typ:"JWT"})+"."+enc({sub:id,role:"authenticat
 const tokens=new Map()
 const authCalls=[], writes=[]
 let reconciliationId=null
-let auditMode="error", auditRequests=0, staleAuditCompleted=false
+let auditMode="error", auditRequests=0, staleAuditCompleted=false, releaseStaleAudit=false
 const auditFixture={id:1,usuario_email:email(supervisor),accion:"login",tabla_afectada:null,registro_id:null,valor_anterior:null,valor_nuevo:null,observacion:"Synthetic audit recovered",created_at:"2026-12-01T00:00:00Z"}
 const clave={tipo:"visual",operaciones:[{op:"campo",valor:"comprobante"}]}
 const plantilla={
@@ -126,8 +126,12 @@ const server=createServer(async(req,res)=>{
       if(url.pathname==="/rest/v1/auditoria"){
         auditRequests++
         const mode=auditMode
-        await sleep(mode==="stale"?3000:800)
-        if(mode==="stale"){staleAuditCompleted=true;return response(res,200,[{...auditFixture,observacion:"Synthetic obsolete audit"}])}
+        if(mode==="stale"){
+          for(let i=0;i<300&&!releaseStaleAudit;i++)await sleep(100)
+          if(!releaseStaleAudit)return response(res,500,{message:"stale fixture release timed out"})
+          staleAuditCompleted=true;return response(res,200,[{...auditFixture,observacion:"Synthetic obsolete audit"}])
+        }
+        await sleep(800)
         if(mode==="error")return response(res,500,{code:"XX000",message:"synthetic audit failure"})
         return response(res,200,mode==="empty"?[]:[auditFixture])
       }
@@ -382,8 +386,11 @@ try {
     await waitFor(()=>js("location.pathname==="+q(path)),path)
   }
   await followLink("/")
-  await followLink("/auditoria")
+  await js("history.back()")
+  await waitFor(()=>js("location.pathname==='/auditoria'"),"return to audit via client history")
   await waitText("Synthetic audit recovered")
+  assert.equal(staleAuditCompleted,false)
+  releaseStaleAudit=true
   await waitFor(()=>staleAuditCompleted,"obsolete response completed")
   await sleep(300)
   assert.equal(await has("Synthetic obsolete audit"),false)

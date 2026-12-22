@@ -62,9 +62,93 @@ export default function HomePage() {
   const [pendientesAprobacion, setPendientesAprobacion] = useState<ConcPendienteAprobacion[]>([])
 
   useEffect(() => {
+    let vigente = true
+    async function cargarCuentasOperativo(uid: string) {
+      const { data, error } = await supabase
+        .rpc("get_cuentas_operativo", { p_usuario_id: uid })
+
+      if (error) { console.error("get_cuentas_operativo:", error); throw new Error("No se pudo cargar el tablero") }
+
+      const items: CuentaOperativo[] = (data ?? []).map((c: any) => ({
+        id: c.id,
+        nombre: c.nombre,
+        cuit: c.cuit,
+        categoria: c.categoria,
+        sociedad: c.sociedad,
+        prox_conciliacion: c.prox_conciliacion,
+        prox_alerta: c.prox_alerta,
+        ultima_conc: c.ultima_id ? {
+          id: c.ultima_id,
+          periodo_label: c.ultima_periodo_label,
+          diferencia_final_ars: c.ultima_diferencia_ars,
+          created_at: c.ultima_created_at,
+          saldo_final_compania_ars: c.ultima_saldo_compania,
+          estado: c.ultima_estado,
+        } : null,
+        total_conciliaciones: Number(c.total_conciliaciones),
+        estado: calcularEstado({
+          ultima_conciliacion: c.ultima_created_at ?? null,
+          prox_conciliacion: c.prox_conciliacion,
+          categoria: c.categoria,
+        }),
+        alerta_semanal: tieneAlertaSemanal(c.categoria, c.prox_alerta),
+      }))
+
+      items.sort(compararUrgencia)
+      if (vigente) setCuentas(items)
+    }
+
+    async function cargarStatsSupervision() {
+      const { data, error } = await supabase
+        .rpc("get_cuentas_supervision")
+
+      if (error) { console.error("get_cuentas_supervision:", error); throw new Error("No se pudo cargar el tablero") }
+
+      let conciliadas = 0, vencidas = 0, pendientes = 0, alertas = 0
+
+      for (const c of data ?? []) {
+        const estado = calcularEstado({
+          ultima_conciliacion: c.ultima_created_at ?? null,
+          prox_conciliacion: c.prox_conciliacion,
+          categoria: c.categoria,
+        })
+        if (estado === "conciliada") conciliadas++
+        else if (estado === "vencida") vencidas++
+        else pendientes++
+        if (tieneAlertaSemanal(c.categoria, c.prox_alerta)) alertas++
+      }
+
+      if (vigente) setStatsSuper({
+        total: data?.length ?? 0,
+        conciliadas, vencidas, pendientes, alertas,
+      })
+    }
+
+    // B: cargar conciliaciones cerradas esperando aprobación, ordenadas por antigüedad
+    async function cargarPendientesAprobacion() {
+      const { data, error } = await supabase
+        .from("conciliaciones")
+        .select("id, periodo_label, cerrado_fecha, diferencia_final_ars, contrapartes(nombre)")
+        .eq("estado", "cerrado_operativo")
+        .order("cerrado_fecha", { ascending: true }) // más antiguas primero
+        .limit(20)
+
+      if (error) { throw new Error("No se pudo cargar el tablero") }
+      if (vigente) setPendientesAprobacion(
+        (data ?? []).map((c: any) => ({
+          id: c.id,
+          contraparte_nombre: c.contrapartes?.nombre ?? "—",
+          periodo_label: c.periodo_label,
+          cerrado_fecha: c.cerrado_fecha,
+          diferencia_final_ars: c.diferencia_final_ars,
+        }))
+      )
+    }
+
     async function cargar() {
       try {
         const { data: { user } } = await supabase.auth.getUser()
+        if (!vigente) return
         if (!user) { setLoadError(true); return }
 
         const { data: u, error: errUsuario } = await supabase
@@ -73,9 +157,11 @@ export default function HomePage() {
           .eq("id", user.id)
           .maybeSingle()
 
+        if (!vigente) return
         if (errUsuario) { console.error("[home] error al leer usuario:", errUsuario); setLoadError(true); return }
         if (!u) { console.error("[home] no se encontró la fila del usuario", user.id); setLoadError(true); return }
 
+        if (!["operativo", "supervisor", "admin"].includes(u.rol)) { setLoadError(true); return }
         setNombre(u.nombre)
         setRol(u.rol as Rol)
         setUsuarioId(user.id)
@@ -90,95 +176,14 @@ export default function HomePage() {
         }
       } catch (e) {
         console.error("[home] error inesperado al cargar:", e)
-        setLoadError(true)
+        if (vigente) setLoadError(true)
       } finally {
-        setLoading(false)
+        if (vigente) setLoading(false)
       }
     }
-    cargar()
+    void cargar()
+    return () => { vigente = false }
   }, [])
-
-  async function cargarCuentasOperativo(uid: string) {
-    const { data, error } = await supabase
-      .rpc("get_cuentas_operativo", { p_usuario_id: uid })
-
-    if (error) { console.error("get_cuentas_operativo:", error); setLoadError(true); return }
-
-    const items: CuentaOperativo[] = (data ?? []).map((c: any) => ({
-      id: c.id,
-      nombre: c.nombre,
-      cuit: c.cuit,
-      categoria: c.categoria,
-      sociedad: c.sociedad,
-      prox_conciliacion: c.prox_conciliacion,
-      prox_alerta: c.prox_alerta,
-      ultima_conc: c.ultima_id ? {
-        id: c.ultima_id,
-        periodo_label: c.ultima_periodo_label,
-        diferencia_final_ars: c.ultima_diferencia_ars,
-        created_at: c.ultima_created_at,
-        saldo_final_compania_ars: c.ultima_saldo_compania,
-        estado: c.ultima_estado,
-      } : null,
-      total_conciliaciones: Number(c.total_conciliaciones),
-      estado: calcularEstado({
-        ultima_conciliacion: c.ultima_created_at ?? null,
-        prox_conciliacion: c.prox_conciliacion,
-        categoria: c.categoria,
-      }),
-      alerta_semanal: tieneAlertaSemanal(c.categoria, c.prox_alerta),
-    }))
-
-    items.sort(compararUrgencia)
-    setCuentas(items)
-  }
-
-  async function cargarStatsSupervision() {
-    const { data, error } = await supabase
-      .rpc("get_cuentas_supervision")
-
-    if (error) { console.error("get_cuentas_supervision:", error); setLoadError(true); return }
-
-    let conciliadas = 0, vencidas = 0, pendientes = 0, alertas = 0
-
-    for (const c of data ?? []) {
-      const estado = calcularEstado({
-        ultima_conciliacion: c.ultima_created_at ?? null,
-        prox_conciliacion: c.prox_conciliacion,
-        categoria: c.categoria,
-      })
-      if (estado === "conciliada") conciliadas++
-      else if (estado === "vencida") vencidas++
-      else pendientes++
-      if (tieneAlertaSemanal(c.categoria, c.prox_alerta)) alertas++
-    }
-
-    setStatsSuper({
-      total: data?.length ?? 0,
-      conciliadas, vencidas, pendientes, alertas,
-    })
-  }
-
-  // B: cargar conciliaciones cerradas esperando aprobación, ordenadas por antigüedad
-  async function cargarPendientesAprobacion() {
-    const { data, error } = await supabase
-      .from("conciliaciones")
-      .select("id, periodo_label, cerrado_fecha, diferencia_final_ars, contrapartes(nombre)")
-      .eq("estado", "cerrado_operativo")
-      .order("cerrado_fecha", { ascending: true }) // más antiguas primero
-      .limit(20)
-
-    if (error) { setLoadError(true); return }
-    setPendientesAprobacion(
-      (data ?? []).map((c: any) => ({
-        id: c.id,
-        contraparte_nombre: c.contrapartes?.nombre ?? "—",
-        periodo_label: c.periodo_label,
-        cerrado_fecha: c.cerrado_fecha,
-        diferencia_final_ars: c.diferencia_final_ars,
-      }))
-    )
-  }
 
   const pct = statsSuper.total > 0
     ? Math.round((statsSuper.conciliadas / statsSuper.total) * 100) : 0

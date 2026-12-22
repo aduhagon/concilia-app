@@ -9,3 +9,15 @@ Candidate 13482a464dee8e8c14c6e6eafeecdcc69efc8590. Workflow https://github.com/
 | 10000 | 5000 | 75.26 |
 
 All three scale assertions passed (row count, unique IDs, company state and reciprocal match IDs). Single sequential synthetic measurement per size, not p95, not production, excludes Excel parsing, network, SQL persistence and browser rendering. No proven performance defect; no runtime correction. Growth between 5000 and 10000 is 4.60x for 2x rows; cannot establish asymptotic complexity from three samples. Next prioritize mixed/unmatched, amount/date and ambiguous grouping cases, repeated timing with correctness checks, then end-to-end measurement. Do not relax grouping limits or accounting controls. No production changes, no rerun requested, no additional infrastructure.
+
+## Extended regression — workflow 51164935200
+
+Candidate 97ad095b7e9f93116d42686f8204c8a1bed20134. Jobs application 158019609661, RPC 158019610085, postgres 158019610344 all success. 170/170 tests, 3.56 s suite, 9.2 s build, zero reported dependency vulnerabilities, lint 101 (59 errors, 42 warnings). RPC and historical access PASS; browser synthetic XLSX save, closure, independent approval and reopening PASS.
+
+| Rows | SCALE key ms | SCALE_AMOUNT unique ms | unmatched ms | ambiguous ms |
+|---:|---:|---:|---:|---:|
+|1000|12.50|7.15|2.56|38.02|
+|5000|22.38|13.22|12.54|617.49|
+|10000|69.94|27.73|11.73|1917.14|
+
+All correctness assertions passed. Dense equal-amount/date ambiguity is a measured relative bottleneck (69.1x unique at 10000 rows); no agreed latency SLA breached. Single sample per scenario, synthetic, motor only. Existing nearest search scans dense amount ranges; evaluate safe early termination only when minimum possible distance is tied and candidate-count audit semantics are preserved, or indexed aggregation with equivalent decision evidence. No runtime changes warranted without equivalence tests and repeatable baseline. T06 remains open for bounded grouping and end-to-end measurements; existing grouping cap 25 on multiple side is a functional limitation, not a newly proven defect. No production changes or redundant execution.

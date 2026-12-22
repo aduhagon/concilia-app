@@ -1,0 +1,31 @@
+name: D006 isolated authorization regression
+on:
+  push:
+    branches: [draft/concilia-d006-stabilization]
+    paths: ['tests/d006/**', '.github/workflows/d006-regression.yml']
+permissions:
+  contents: read
+jobs:
+  rpc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: d006
+          POSTGRES_PASSWORD: synthetic-only
+          POSTGRES_DB: d006_test
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U d006 -d d006_test" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGUSER: d006
+      PGPASSWORD: synthetic-only
+      PGDATABASE: d006_test
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: psql -X -v ON_ERROR_STOP=1 -f tests/d006/rpc-fixture.sql

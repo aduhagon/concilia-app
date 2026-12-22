@@ -222,9 +222,12 @@ try {
   const root=(await cdp("DOM.getDocument")).root.nodeId
   const inputs=(await cdp("DOM.querySelectorAll",{nodeId:root,selector:"input[type=file]"})).nodeIds
   assert.equal(inputs.length,2)
+  const uploadStart=performance.now()
   for(let i=0;i<2;i++)await cdp("DOM.setFileInputFiles",{nodeId:inputs[i],files:[paths[i]]})
+  const executeStart=performance.now()
   await click("Ejecutar conciliación")
   await waitText("Papel de conciliación")
+  const reviewReady=performance.now()
   stage="responsive reconciliation review"
   await waitText("Qué requiere tu atención")
   const measure=async(name)=>{
@@ -246,8 +249,11 @@ try {
   await measure("decision-review")
   await click("Presentación")
   stage="save actual candidate"
+  const saveStart=performance.now()
   await click("Guardar")
   await waitText("Conciliación guardada correctamente")
+  const saveReady=performance.now()
+  console.log(`D006 E2E rows=4 upload_dispatch_ms=${(executeStart-uploadStart).toFixed(2)} execute_to_review_ms=${(reviewReady-executeStart).toFixed(2)} save_to_confirmation_ms=${(saveReady-saveStart).toFixed(2)} active_segments_ms=${(reviewReady-uploadStart+saveReady-saveStart).toFixed(2)}`)
   assert.match(reconciliationId,/^[0-9a-f-]{36}$/)
   const id=reconciliationId
   const saved=read("conciliaciones","id="+lit(id))[0]

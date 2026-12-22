@@ -708,7 +708,7 @@ function NuevaConciliacionSession() {
 
       {resultado && papel && (
         <section className="space-y-4">
-          <div className="flex items-end justify-between border-b border-ink-200 pb-3">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-ink-200 pb-3">
             <div className="flex items-center gap-2">
               <PasoNum num="4" />
               <h2 className="h-section">Papel de conciliación</h2>
@@ -739,16 +739,16 @@ function NuevaConciliacionSession() {
                 <div><h3 className="font-semibold text-sm">Qué requiere tu atención</h3><p className="text-xs text-ink-500">Revisá las excepciones antes del cierre. Guardar no significa aprobar.</p></div>
                 <span className={excepciones.controlOk ? "badge badge-ok" : "badge badge-warn"}>{excepciones.controlOk ? "Control de saldos consistente" : "Control de saldos por revisar"}</span>
               </div>
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                 {[
-                  {label:"Pendientes sin causa",n:excepciones.sinCausa,action:()=>setTab("clasificacion")},
-                  {label:"Tipos sin regla",n:excepciones.sinRegla,action:()=>{setTab("movimientos");setTabMovs("no_clas")}},
-                  {label:"Agrupaciones por revisar",n:excepciones.agrupaciones,action:()=>setTab("sugerencias")},
-                  {label:"Diferencias reales (filas)",n:excepciones.diferenciasReales,action:()=>{setTab("movimientos");setTabMovs("dif_real")}},
-                  {label:"Diferencias de valoración (filas)",n:excepciones.diferenciasValoracion,action:()=>{setTab("movimientos");setTabMovs("dif_cambio")}},
-                  {label:"Ajustes inválidos",n:excepciones.ajustesInvalidos,action:()=>setTab("ajustes")},
-                ].map(item=><button type="button" key={item.label} onClick={item.action} disabled={item.n===0} className="text-left border border-ink-200 rounded-md p-3 hover:bg-ink-50 disabled:opacity-60">
-                  <div className="text-lg font-semibold num">{item.n}</div><div className="text-xs text-ink-600">{item.label}</div>
+                  {label:"Pendientes sin causa",hint:"Asignar una causa",n:excepciones.sinCausa,action:()=>setTab("clasificacion")},
+                  {label:"Tipos sin regla",hint:"Revisar movimientos sin clasificar",n:excepciones.sinRegla,action:()=>{setTab("movimientos");setTabMovs("no_clas")}},
+                  {label:"Agrupaciones por revisar",hint:"Evaluar coincidencias sugeridas",n:excepciones.agrupaciones,action:()=>setTab("sugerencias")},
+                  {label:"Diferencias reales (filas)",hint:"Analizar diferencias de importe",n:excepciones.diferenciasReales,action:()=>{setTab("movimientos");setTabMovs("dif_real")}},
+                  {label:"Diferencias de valoración (filas)",hint:"Revisar diferencias de cambio",n:excepciones.diferenciasValoracion,action:()=>{setTab("movimientos");setTabMovs("dif_cambio")}},
+                  {label:"Ajustes inválidos",hint:"Revisar ajustes manuales",n:excepciones.ajustesInvalidos,action:()=>setTab("ajustes")},
+                ].sort((a,b)=>Number(b.n>0)-Number(a.n>0)).map(item=><button type="button" key={item.label} onClick={item.action} disabled={item.n===0} className="text-left border border-ink-200 rounded-md p-3 hover:bg-ink-50 disabled:opacity-60">
+                  <div className="text-lg font-semibold num">{item.n}</div><div className="text-xs font-medium text-ink-700">{item.label}</div><div className="mt-1 text-xs text-ink-500">{item.n>0 ? item.hint+" →" : "Sin incidencias detectadas"}</div>
                 </button>)}
               </div>
               <div className="flex flex-wrap gap-4 text-xs">

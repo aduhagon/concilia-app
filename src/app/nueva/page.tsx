@@ -83,9 +83,9 @@ function NuevaConciliacionSession() {
   const [archivoCont, setArchivoCont] = useState<File | null>(null)
   const [resultadoBruto, setResultado] = useState<ResultadoConciliacionConLog | null>(null)
   const [executionInputs, setExecutionInputs] = useState<ExecutionInputs | null>(null)
-  const currentInputs: ExecutionInputs | null = archivoCmp && archivoCont && plantilla && grupoId && cuentaVigente && plantillaScope === selectionScope && plantilla.contraparte_id === contraparteId && periodoLabel ? {
+  const currentInputs = useMemo<ExecutionInputs | null>(() => archivoCmp && archivoCont && plantilla && grupoId && cuentaVigente && plantillaScope === selectionScope && plantilla.contraparte_id === contraparteId && periodoLabel ? {
     company:archivoCmp,counterparty:archivoCont,template:plantilla,account:cuentaProveedorId,party:contraparteId,period:periodoLabel,group:grupoId
-  } : null
+  } : null, [archivoCmp, archivoCont, plantilla, grupoId, cuentaVigente, plantillaScope, selectionScope, contraparteId, periodoLabel, cuentaProveedorId])
   const latestInputs=useRef(currentInputs)
   useLayoutEffect(() => {
     latestInputs.current = currentInputs

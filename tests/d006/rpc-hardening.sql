@@ -23,4 +23,28 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
 $$;
 REVOKE ALL ON FUNCTION public.escalar_reclamos_vencidos(),public.d005_puede_invitar(uuid,text,uuid) FROM PUBLIC,anon;
 GRANT EXECUTE ON FUNCTION public.escalar_reclamos_vencidos(),public.d005_puede_invitar(uuid,text,uuid) TO authenticated;
+-- Preserve result signatures and group-wide table visibility; restrict dashboard RPCs.
+CREATE OR REPLACE FUNCTION public.get_cuentas_operativo(p_usuario_id uuid)
+RETURNS TABLE(id uuid,nombre text,cuit text,categoria text,sociedad text,prox_conciliacion date,prox_alerta date,ultima_id uuid,ultima_periodo_label text,ultima_diferencia_ars numeric,ultima_created_at timestamptz,ultima_saldo_compania numeric,ultima_estado text,total_conciliaciones bigint)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $
+ SELECT c.id,c.nombre,c.cuit,c.categoria,c.sociedad,c.prox_conciliacion,c.prox_alerta,
+ uc.id,uc.periodo_label,uc.diferencia_final_ars,uc.created_at,uc.saldo_final_compania_ars,uc.estado,coalesce(tc.total,0)
+ FROM public.contrapartes c
+ LEFT JOIN LATERAL (SELECT id,periodo_label,diferencia_final_ars,created_at,saldo_final_compania_ars,estado FROM public.conciliaciones WHERE contraparte_id=c.id ORDER BY created_at DESC LIMIT 1) uc ON true
+ LEFT JOIN (SELECT contraparte_id,count(*) total FROM public.conciliaciones GROUP BY contraparte_id) tc ON tc.contraparte_id=c.id
+ WHERE c.conciliador_id=p_usuario_id AND p_usuario_id=auth.uid() AND public.get_mi_rol()='operativo'
+ AND c.activo=true AND c.grupo_id=public.get_mi_grupo_id() ORDER BY c.nombre
+$;
+CREATE OR REPLACE FUNCTION public.get_cuentas_supervision()
+RETURNS TABLE(id uuid,nombre text,cuit text,tipo text,categoria text,sociedad text,activo boolean,prox_conciliacion date,prox_alerta date,ultima_id uuid,ultima_created_at timestamptz,ultima_diferencia_ars numeric,ultima_estado text,total_conciliaciones bigint)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $
+ SELECT c.id,c.nombre,c.cuit,c.tipo,c.categoria,c.sociedad,c.activo,c.prox_conciliacion,c.prox_alerta,
+ uc.id,uc.created_at,uc.diferencia_final_ars,uc.estado,coalesce(tc.total,0)
+ FROM public.contrapartes c
+ LEFT JOIN LATERAL (SELECT id,created_at,diferencia_final_ars,estado FROM public.conciliaciones WHERE contraparte_id=c.id ORDER BY created_at DESC LIMIT 1) uc ON true
+ LEFT JOIN (SELECT contraparte_id,count(*) total FROM public.conciliaciones GROUP BY contraparte_id) tc ON tc.contraparte_id=c.id
+ WHERE c.activo=true AND c.grupo_id=public.get_mi_grupo_id() AND public.get_mi_rol() IN ('admin','supervisor') ORDER BY c.nombre
+$;
+REVOKE ALL ON FUNCTION public.get_cuentas_operativo(uuid),public.get_cuentas_supervision() FROM PUBLIC,anon;
+GRANT EXECUTE ON FUNCTION public.get_cuentas_operativo(uuid),public.get_cuentas_supervision() TO authenticated;
 COMMIT;

@@ -15,3 +15,7 @@ Commit ff97a5d3ca6bee2381782807d8be78e056f0d1c3, workflow 51182981391: applicati
 ## Auditoría: regresión específica de navegador
 
 Commit 0e3ff32ffedf67f7b30dcb6c008922150ac3a475, workflow 51183569763: postgres 158084060364, application 158084060890, rpc 158084060994, todos success. 189/189 tests, lint 98 (58 errores, 40 advertencias), npm 0 vulnerabilidades reportadas. D006 AUDIT PASS: failure distinct from empty, export blocked during error and retry, recovered data, no writes. Acceso histórico y fixture RPC PASS. Adaptador HTTP sintético, no prueba de RLS de auditoría real ni de respuesta obsoleta; estas limitaciones permanecen.
+
+## Tablero: regresión de loaders
+
+Commit bf307ee4e75f6ec8cdd03212618064f4088881b3, workflow 51184107041: postgres 158085927060, application 158085927875, rpc 158085927912 success. 189/189 tests, lint 95 (55 errores, 40 advertencias), reducción de tres errores; sin líneas react-hooks/immutability en log. npm 0 vulnerabilidades reportadas. D006 AUDIT PASS, acceso histórico, fixture RPC y restauración sintética PASS. Respuestas obsoletas y fallos específicos de tablero aún sin prueba dedicada.

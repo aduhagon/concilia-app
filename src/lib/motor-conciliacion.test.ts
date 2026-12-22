@@ -535,3 +535,29 @@ describe("D005 accepted group evidence and summary",()=>{
   expect(aceptarAgrupacion(modified,id,new Set())).toBeNull()
  })
 })
+
+
+// D006: deterministic scale baseline; timing is informational, correctness is mandatory.
+describe("D006 — escala de coincidencias por clave", () => {
+  for (const pairs of [500, 2500, 5000]) {
+    it(`preserva coincidencias individuales con ${pairs * 2} movimientos`, () => {
+      const input = Array.from({ length: pairs }, (_, i) => [
+        movClave({ id_unico: `c-${i}`, origen: "compania", tipo_original: "FAC", importe_ars: 1000 + i, comprobante: `DOC-${i}` }),
+        movClave({ id_unico: `x-${i}`, origen: "contraparte", tipo_original: "FC", importe_ars: 1000 + i, comprobante: `DOC-${i}` }),
+      ]).flat()
+      const config = plantilla()
+      const start = performance.now()
+      const result = conciliar(input, config)
+      const elapsed = performance.now() - start
+      expect(result.movimientos).toHaveLength(pairs * 2)
+      const byId = new Map(result.movimientos.map(m => [m.id_unico, m]))
+      expect(byId.size).toBe(pairs * 2)
+      for (let i = 0; i < pairs; i++) {
+        expect(byId.get(`c-${i}`)?.estado).toBe("conciliado")
+        expect(byId.get(`c-${i}`)?.match_id).toBe(`x-${i}`)
+        expect(byId.get(`x-${i}`)?.match_id).toBe(`c-${i}`)
+      }
+      console.log(`D006 SCALE rows=${pairs * 2} elapsed_ms=${elapsed.toFixed(2)}`)
+    }, 30000)
+  }
+})

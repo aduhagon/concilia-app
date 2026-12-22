@@ -37,3 +37,22 @@ Dense ambiguity at 10000 rows improved from 1917.14 to 32.56 ms (98.30%, 58.88x)
 ## Grouping and reciprocal evidence — workflow 51176775031
 
 Candidate 3f7c69cc65cf4ed1861e2d2fced79c445da02f03. All three jobs success: application 158060535249, RPC 158060535104, postgres 158060534842. 176/176 tests, 2.22 s suite, 16.0 s build, zero reported dependency vulnerabilities; lint unchanged 101 (59 errors, 42 warnings). RPC and historical access PASS; synthetic browser save, closure, independent approval and reopening PASS. Dedicated accepted candidate count, positive-distance tie and reciprocal ambiguity assertions passed. GROUP 5 candidates 0.07 ms, 25 candidates 0.12 ms, 26 candidates 0.08 ms (cap correctly suppresses suggestion). Single easy synthetic boundary case per size, not worst-case combinatorial benchmark. No runtime correction. T06 pending integral browser timing; no production changes.
+
+## Integral baseline — workflow 51177237919
+
+Candidate 6deb61b3d5a9a5e00f0a4405e5ce8451a0882877; all three jobs successful, RPC and historical access PASS. Application log excerpts:
+
+```text
+2026-12-22T21:42:50.5331019Z ✓ Compiled successfully in 10.3s
+2026-12-22T21:43:06.2108436Z found 0 vulnerabilities
+2026-12-22T21:43:15.2224792Z ✖ 101 problems (59 errors, 42 warnings)
+2026-12-22T21:43:17.4333753Z       Tests  176 passed (176)
+2026-12-22T21:43:17.4338001Z    Duration  1.63s (tests 70%, import 14%, transform 12%, worker 4%)
+2026-12-22T21:43:33.9322955Z D006 E2E rows=4 upload_dispatch_ms=31.93 execute_to_review_ms=146.73 save_to_confirmation_ms=139.76 active_segments_ms=318.41
+2026-12-22T21:43:34.0552832Z BROWSER PASS: two real XLSX uploads, four movements, two decisions, source SHA-256 and atomic SQL save
+2026-12-22T21:43:35.9327023Z BROWSER PASS: bad password denied; correct operator closure; approval not offered to operator
+2026-12-22T21:43:37.7761118Z BROWSER PASS: independent supervisor approval, persisted identity and current SQL digest
+2026-12-22T21:43:38.6497709Z BROWSER PASS: controlled reopening, previous signatures retained and displayed historical, audit and history persisted
+```
+
+Four synthetic movements, local browser adapter and disposable PostgreSQL. Upload dispatch is not isolated parsing; execute-to-review includes processing and UI polling; save-to-confirmation includes adapter and SQL. Active segments exclude manual review and are not total wall clock. T06 synthetic technical baseline complete; representative Excel, repeated measurements and production latency remain pilot acceptance items. Proceed to T07 risk-based lint triage, no runtime change or production publication.

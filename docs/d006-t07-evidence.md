@@ -19,3 +19,7 @@ Commit 0e3ff32ffedf67f7b30dcb6c008922150ac3a475, workflow 51183569763: postgres 
 ## Tablero: regresión de loaders
 
 Commit bf307ee4e75f6ec8cdd03212618064f4088881b3, workflow 51184107041: postgres 158085927060, application 158085927875, rpc 158085927912 success. 189/189 tests, lint 95 (55 errores, 40 advertencias), reducción de tres errores; sin líneas react-hooks/immutability en log. npm 0 vulnerabilidades reportadas. D006 AUDIT PASS, acceso histórico, fixture RPC y restauración sintética PASS. Respuestas obsoletas y fallos específicos de tablero aún sin prueba dedicada.
+
+## CSV de auditoría
+
+Commit 55587839496f3626dac70df04e651357069ab7f3, workflow 51189298515 (2026-12-22): application 158103913455, rpc 158103914105, postgres 158103914160 success. 201/201 tests, CSV 12/12, lint 95 (55 errores, 40 advertencias), npm 0 vulnerabilidades reportadas. D006 AUDIT PASS, fixture RPC, acceso histórico y restauración sintética PASS. CSV escapa comillas y neutraliza fórmulas mediante prefijo apóstrofo; no modifica registros originales. Pendiente validación en Excel real y prueba específica de respuestas obsoletas.

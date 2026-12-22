@@ -3,6 +3,7 @@
 export const dynamic = "force-dynamic"
 
 import { useEffect, useState } from "react"
+import { iniciarConsultaVigente } from "@/lib/consulta-vigente"
 import { serializarCsvAuditoria } from "@/lib/csv-auditoria"
 import { supabase } from "@/lib/supabase-client"
 import { ShieldCheck, Search, Download } from "lucide-react"
@@ -62,29 +63,19 @@ export default function AuditoriaPage() {
   const [filtroAccion, setFiltroAccion] = useState("")
   const [detalle, setDetalle] = useState<RegistroAuditoria | null>(null)
 
-  useEffect(() => {
-    let vigente = true
-    async function cargar() {
-      try {
-        const { data, error } = await supabase
-          .from("auditoria")
-          .select("*")
-          .order("created_at", { ascending: false })
-          .limit(500)
-        if (error || !data) throw new Error("No se pudo consultar auditoría")
-        if (vigente) setRegistros(data)
-      } catch {
-        if (vigente) {
-          setRegistros([])
-          setErrorCarga(true)
-        }
-      } finally {
-        if (vigente) setCargando(false)
-      }
-    }
-    void cargar()
-    return () => { vigente = false }
-  }, [intento])
+  useEffect(() => iniciarConsultaVigente(async () => {
+    const { data, error } = await supabase
+      .from("auditoria")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(500)
+    if (error || !data) throw new Error("No se pudo consultar auditoría")
+    return data
+  }, {
+    success: setRegistros,
+    failure: () => { setRegistros([]); setErrorCarga(true) },
+    settled: () => setCargando(false),
+  }), [intento])
 
   const filtrados = registros.filter(r => {
     const matchBusqueda = !busqueda ||

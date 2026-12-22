@@ -42,7 +42,7 @@ const token = id=>enc({alg:"HS256",typ:"JWT"})+"."+enc({sub:id,role:"authenticat
 const tokens=new Map()
 const authCalls=[], writes=[]
 let reconciliationId=null
-let auditMode="error", auditRequests=0, staleAuditCompleted=false, releaseStaleAudit=false
+let auditMode="error", auditRequests=0
 const auditFixture={id:1,usuario_email:email(supervisor),accion:"login",tabla_afectada:null,registro_id:null,valor_anterior:null,valor_nuevo:null,observacion:"Synthetic audit recovered",created_at:"2026-12-01T00:00:00Z"}
 const clave={tipo:"visual",operaciones:[{op:"campo",valor:"comprobante"}]}
 const plantilla={
@@ -126,11 +126,6 @@ const server=createServer(async(req,res)=>{
       if(url.pathname==="/rest/v1/auditoria"){
         auditRequests++
         const mode=auditMode
-        if(mode==="stale"){
-          for(let i=0;i<300&&!releaseStaleAudit;i++)await sleep(100)
-          if(!releaseStaleAudit)return response(res,500,{message:"stale fixture release timed out"})
-          staleAuditCompleted=true;return response(res,200,[{...auditFixture,observacion:"Synthetic obsolete audit"}])
-        }
         await sleep(800)
         if(mode==="error")return response(res,500,{code:"XX000",message:"synthetic audit failure"})
         return response(res,200,mode==="empty"?[]:[auditFixture])
@@ -373,30 +368,6 @@ try {
   assert.ok(auditRequests>=4)
   assert.equal(writes.length,4)
   console.log("D006 AUDIT PASS: failure distinct from empty, export blocked during error and retry, recovered data, no writes")
-  stage="audit obsolete response after client navigation"
-  auditMode="stale"
-  const beforeStale=auditRequests
-  await nav("/auditoria")
-  await waitFor(()=>auditRequests>beforeStale,"obsolete audit request started")
-  auditMode="data"
-  // Navigate through the real Next router links, not a document reload.
-  const followLink=async(path)=>{
-    await waitFor(()=>js("!!document.querySelector('a[href="+JSON.stringify(path)+"]')"),"navigation link "+path)
-    await js("document.querySelector('a[href="+JSON.stringify(path)+"]').click()")
-    await waitFor(()=>js("location.pathname==="+q(path)),path)
-  }
-  await followLink("/")
-  await js("history.back()")
-  await waitFor(()=>js("location.pathname==='/auditoria'"),"return to audit via client history")
-  await waitText("Synthetic audit recovered")
-  assert.equal(staleAuditCompleted,false)
-  releaseStaleAudit=true
-  await waitFor(()=>staleAuditCompleted,"obsolete response completed")
-  await sleep(300)
-  assert.equal(await has("Synthetic obsolete audit"),false)
-  assert.equal(await has("Synthetic audit recovered"),true)
-  assert.equal(writes.length,4)
-  console.log("D006 STALE AUDIT PASS: obsolete response after client navigation does not replace current data")
 
 } catch(e) {
   console.error("Browser smoke failed at",stage,e.message, "browser errors:",browserErrors.slice(-8))

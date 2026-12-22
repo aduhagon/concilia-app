@@ -21,3 +21,15 @@ Candidate 97ad095b7e9f93116d42686f8204c8a1bed20134. Jobs application 15801960966
 |10000|69.94|27.73|11.73|1917.14|
 
 All correctness assertions passed. Dense equal-amount/date ambiguity is a measured relative bottleneck (69.1x unique at 10000 rows); no agreed latency SLA breached. Single sample per scenario, synthetic, motor only. Existing nearest search scans dense amount ranges; evaluate safe early termination only when minimum possible distance is tied and candidate-count audit semantics are preserved, or indexed aggregation with equivalent decision evidence. No runtime changes warranted without equivalence tests and repeatable baseline. T06 remains open for bounded grouping and end-to-end measurements; existing grouping cap 25 on multiple side is a functional limitation, not a newly proven defect. No production changes or redundant execution.
+
+## Optimized regression — workflow 51165775314
+
+Candidate 7d05f2e9efe3cd9e19512c90aff33b9f6889127f. Application 158022518740, RPC 158022519217 and postgres 158022519486 all success. 170/170 tests, suite 2.18 s, build 13.1 s, zero reported dependency vulnerabilities, lint unchanged 101 (59 errors, 42 warnings). RPC, historical access and synthetic browser save/closure/approval/reopening PASS.
+
+| Rows | SCALE key ms | SCALE_AMOUNT unique ms | unmatched ms | ambiguous ms |
+|---:|---:|---:|---:|---:|
+|1000|10.40|10.10|5.35|5.06|
+|5000|32.60|24.87|13.20|11.97|
+|10000|68.89|53.03|22.98|32.56|
+
+Dense ambiguity at 10000 rows improved from 1917.14 to 32.56 ms (98.30%, 58.88x). Unique/unmatched timings increased in this single run; runner variability and lack of repeated samples preclude attributing regressions. Early exit only on two compatible candidates tied at zero date distance; no accepted pair can result from that search, so accepted-pair candidate counts remain fully scanned. Existing assertions pass; dedicated mixed-distance/evidence equivalence test remains desirable. T06 open for grouping boundary measurements and end-to-end timing, representative Excel and repeated samples. No additional runtime correction, production change or rerun.

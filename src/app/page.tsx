@@ -9,6 +9,7 @@ import {
   CheckCircle2, AlertCircle, ArrowRight, Building2,
   Plus, Clock, Bell, TrendingUp, Users, Calendar, Timer
 } from "lucide-react"
+import { presentarDiferencia } from "@/lib/diferencia-dashboard"
 import CategoriaBadge from "@/components/CategoriaBadge"
 import { calcularEstado, tieneAlertaSemanal, compararUrgencia } from "@/lib/estado-cuenta"
 
@@ -376,7 +377,7 @@ export default function HomePage() {
                 : diasEspera >= 3 ? "bg-danger-light"
                 : diasEspera >= 1 ? "bg-warn-light"
                 : "bg-ok-light"
-              const difOk = conc.diferencia_final_ars === 0
+              const { cero: difOk, texto: difTexto } = presentarDiferencia(conc.diferencia_final_ars)
 
               return (
                 <Link
@@ -409,7 +410,7 @@ export default function HomePage() {
                     <div className="text-right hidden md:block">
                       <div className="text-2xs text-ink-400">Diferencia</div>
                       <div className={`text-xs font-mono font-semibold ${difOk ? "text-ok" : "text-warn"}`}>
-                        {difOk ? "✓ $0" : conc.diferencia_final_ars !== null ? `${conc.diferencia_final_ars.toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "—"}
+                        {difTexto}
                       </div>
                     </div>
                     {/* Badge de días en espera */}
@@ -465,7 +466,7 @@ function GrupoCuentas({ titulo, subtitulo, cuentas, rol }: {
 
 function CuentaRow({ c, rol }: { c: CuentaOperativo; rol: Rol }) {
   const dif = c.ultima_conc?.diferencia_final_ars ?? null
-  const difOk = dif === 0
+  const { cero: difOk, texto: difTexto } = presentarDiferencia(dif)
 
   // Días para vencer (negativo = ya venció)
   const hoy0 = new Date(); hoy0.setHours(0, 0, 0, 0)
@@ -545,7 +546,7 @@ function CuentaRow({ c, rol }: { c: CuentaOperativo; rol: Rol }) {
           <div className="text-right">
             <div className="text-2xs text-ink-400">Diferencia</div>
             <div className={`text-xs font-mono font-semibold ${difOk ? "text-ok" : "text-warn"}`}>
-              {difOk ? "✓ $0" : dif !== null && Number.isFinite(dif) ? dif.toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "—"}
+              {difTexto}
             </div>
           </div>
         )}

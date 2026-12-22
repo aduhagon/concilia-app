@@ -3,6 +3,7 @@
 export const dynamic = "force-dynamic"
 
 import { useEffect, useState } from "react"
+import { serializarCsvAuditoria } from "@/lib/csv-auditoria"
 import { supabase } from "@/lib/supabase-client"
 import { ShieldCheck, Search, Download } from "lucide-react"
 
@@ -95,6 +96,7 @@ export default function AuditoriaPage() {
   })
 
   function exportarCSV() {
+    if (cargando || errorCarga) return
     const cols = ["id", "fecha", "usuario", "accion", "tabla", "registro_id", "observacion"]
     const filas = filtrados.map(r => [
       r.id,
@@ -105,7 +107,7 @@ export default function AuditoriaPage() {
       r.registro_id ?? "",
       r.observacion ?? "",
     ])
-    const csv = [cols, ...filas].map(f => f.map(v => `"${v}"`).join(",")).join("\n")
+    const csv = serializarCsvAuditoria([cols, ...filas])
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" })
     const url = URL.createObjectURL(blob)
     const a = document.createElement("a")

@@ -9,7 +9,6 @@ import {
   CheckCircle2, AlertCircle, ArrowRight, Building2,
   Plus, Clock, Bell, TrendingUp, Users, Calendar, Timer
 } from "lucide-react"
-import { formatNumCompact, formatNum, antiguedad } from "@/lib/format"
 import CategoriaBadge from "@/components/CategoriaBadge"
 import { calcularEstado, tieneAlertaSemanal, compararUrgencia } from "@/lib/estado-cuenta"
 
@@ -465,8 +464,8 @@ function GrupoCuentas({ titulo, subtitulo, cuentas, rol }: {
 }
 
 function CuentaRow({ c, rol }: { c: CuentaOperativo; rol: Rol }) {
-  const dif = c.ultima_conc?.diferencia_final_ars ?? 0
-  const difOk = Math.abs(dif) < 1
+  const dif = c.ultima_conc?.diferencia_final_ars ?? null
+  const difOk = dif === 0
 
   // Días para vencer (negativo = ya venció)
   const hoy0 = new Date(); hoy0.setHours(0, 0, 0, 0)
@@ -546,7 +545,7 @@ function CuentaRow({ c, rol }: { c: CuentaOperativo; rol: Rol }) {
           <div className="text-right">
             <div className="text-2xs text-ink-400">Diferencia</div>
             <div className={`text-xs font-mono font-semibold ${difOk ? "text-ok" : "text-warn"}`}>
-              {difOk ? "✓ $0" : formatNum(dif)}
+              {difOk ? "✓ $0" : dif !== null && Number.isFinite(dif) ? dif.toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "—"}
             </div>
           </div>
         )}

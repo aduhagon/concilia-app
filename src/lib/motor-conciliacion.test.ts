@@ -561,3 +561,40 @@ describe("D006 — escala de coincidencias por clave", () => {
     }, 30000)
   }
 })
+
+
+describe("D006 — escala importe/fecha y ambigüedad", () => {
+  for (const pairs of [500, 2500, 5000]) {
+    for (const scenario of ["unique", "unmatched", "ambiguous"] as const) {
+      it(`${scenario}: ${pairs * 2} movimientos`, () => {
+        const input = Array.from({ length: pairs }, (_, i) => [
+          mov({ id_unico: `c-${i}`, origen: "compania", tipo_original: "PAGO", importe_ars: scenario === "ambiguous" ? 1000 : 1000 + i * 10 }),
+          mov({ id_unico: `x-${i}`, origen: "contraparte", tipo_original: "PAGO", importe_ars: scenario === "ambiguous" ? 1000 : 1000 + i * 10 + (scenario === "unmatched" ? 5 : 0) }),
+        ]).flat()
+        const config = plantilla()
+        const start = performance.now()
+        const result = conciliar(input, config)
+        const elapsed = performance.now() - start
+        expect(result.movimientos).toHaveLength(pairs * 2)
+        const byId = new Map(result.movimientos.map(m => [m.id_unico, m]))
+        expect(byId.size).toBe(pairs * 2)
+        for (let i = 0; i < pairs; i++) {
+          const c = byId.get(`c-${i}`)
+          const x = byId.get(`x-${i}`)
+          if (scenario === "unique") {
+            expect(c?.estado).toBe("conciliado")
+            expect(c?.match_id).toBe(x?.id_unico)
+            expect(x?.match_id).toBe(c?.id_unico)
+          } else {
+            expect(c?.estado).toBe("pendiente")
+            expect(x?.estado).toBe("pendiente")
+            expect(c?.match_id).toBeFalsy()
+            expect(x?.match_id).toBeFalsy()
+          }
+        }
+        if (scenario !== "unique") expect(result.sugerencias_agrupadas).toHaveLength(0)
+        console.log(`D006 SCALE_AMOUNT scenario=${scenario} rows=${pairs * 2} elapsed_ms=${elapsed.toFixed(2)}`)
+      }, 30000)
+    }
+  }
+})

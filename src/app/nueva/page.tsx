@@ -679,7 +679,7 @@ function NuevaConciliacionSession() {
             <button
               onClick={ejecutar}
               disabled={!archivoCmp || !archivoCont}
-              className="btn btn-primary btn-lg disabled:opacity-50 min-w-[280px]"
+              className="btn btn-primary btn-lg disabled:opacity-50 w-full sm:w-auto sm:min-w-[280px]"
             >
               <Play size={16} />
               {etapa === "listo" ? "Volver a ejecutar" : "Ejecutar conciliación"}

@@ -1,0 +1,24 @@
+name: D007 productivity regression
+on:
+  push:
+    branches: [draft/concilia-d007-productivity]
+    paths: ["src/**", ".github/workflows/d007-productivity.yml"]
+permissions:
+  contents: read
+jobs:
+  application:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: synthetic-browser-anon
+      SUPABASE_SERVICE_ROLE_KEY: synthetic-browser-service
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npm run build
+      - run: npx --no-install tsc --noEmit

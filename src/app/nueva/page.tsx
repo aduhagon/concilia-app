@@ -2,6 +2,7 @@
 
 export const dynamic = "force-dynamic"
 
+import { resumirPropuestas } from "@/lib/productividad"
 import { useEffect, useLayoutEffect, useState, useMemo, useRef } from "react"
 import { useRouter } from "next/navigation"
 import { supabase } from "@/lib/supabase-client"
@@ -81,6 +82,7 @@ function NuevaConciliacionSession() {
   const [plantilla, setPlantilla] = useState<PlantillaProveedor | null>(null)
   const [archivoCmp, setArchivoCmp] = useState<File | null>(null)
   const [archivoCont, setArchivoCont] = useState<File | null>(null)
+  const [indicadoresIniciales, setIndicadoresIniciales] = useState<{ total: number; exactos: number; revision: number } | null>(null)
   const [tiempoProcesoMs, setTiempoProcesoMs] = useState<number | null>(null)
   const [resultadoBruto, setResultado] = useState<ResultadoConciliacionConLog | null>(null)
   const [executionInputs, setExecutionInputs] = useState<ExecutionInputs | null>(null)
@@ -225,6 +227,7 @@ function NuevaConciliacionSession() {
     runLock.current=true
     const inicioProceso = performance.now()
     setTiempoProcesoMs(null)
+    setIndicadoresIniciales(null)
     setExecutionInputs(null)
     setEtapa("leyendo_compania")
     setError(null)
@@ -259,6 +262,7 @@ function NuevaConciliacionSession() {
       setExecutionInputs(inputs)
       setEtapa("listo")
       setResultado(r)
+      setIndicadoresIniciales(resumirPropuestas(r.movimientos))
       setTiempoProcesoMs(performance.now() - inicioProceso)
       setTab("papel")
     } catch (e) {
@@ -712,6 +716,7 @@ function NuevaConciliacionSession() {
 
       {resultado && papel && (
         <section className="space-y-4">
+          {indicadoresIniciales && <div className="card text-sm" data-testid="d007-proposals">Movimientos procesados: {indicadoresIniciales.total} · Propuestas sin diferencia: {indicadoresIniciales.exactos} · Otros estados para revisar: {indicadoresIniciales.revision}. Propuestas iniciales del motor, no validadas.</div>}
           {tiempoProcesoMs !== null && <div className="card text-sm" data-testid="d007-processing-time"><span className="font-medium">Procesamiento técnico: </span>{(tiempoProcesoMs / 1000).toFixed(2)} s <span className="text-xs">(lectura, normalización y motor; no incluye revisión humana)</span></div>}
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-ink-200 pb-3">
             <div className="flex items-center gap-2">

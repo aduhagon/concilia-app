@@ -102,6 +102,43 @@ function NuevaConciliacionSession() {
   const procesando = etapa !== "idle" && etapa !== "listo" && etapa !== "error"
   const [error, setError] = useState<string | null>(null)
   const [guardando, setGuardando] = useState(false)
+  const [revisionActivaMs, setRevisionActivaMs] = useState(0)
+  const revisionDisponible = Boolean(resultado) && !guardando
+  useEffect(() => {
+    if (!revisionDisponible) return
+    let ultimaActividad: number | null = null
+    let anterior = performance.now()
+    const tick = () => {
+      const ahora = performance.now()
+      const desde = anterior
+      anterior = ahora
+      if (document.hidden || !document.hasFocus() || ultimaActividad === null) return
+      const delta = Math.max(0, Math.min(ahora, ultimaActividad + 60000) - Math.max(desde, ultimaActividad))
+      if (delta > 0) setRevisionActivaMs(v => v + delta)
+    }
+    const actividad = () => {
+      if (!document.hidden && document.hasFocus()) {
+        tick()
+        ultimaActividad = performance.now()
+      }
+    }
+    const detener = () => { ultimaActividad = null; anterior = performance.now() }
+    window.addEventListener("pointerdown", actividad)
+    window.addEventListener("keydown", actividad)
+    window.addEventListener("scroll", actividad, true)
+    window.addEventListener("blur", detener)
+    document.addEventListener("visibilitychange", detener)
+    const timer = window.setInterval(tick, 1000)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener("pointerdown", actividad)
+      window.removeEventListener("keydown", actividad)
+      window.removeEventListener("scroll", actividad, true)
+      window.removeEventListener("blur", detener)
+      document.removeEventListener("visibilitychange", detener)
+    }
+  }, [revisionDisponible, executionInputs])
+
   const saveLock = useRef(false)
   const saveRequestId = useRef<string | null>(null)
   const [conciliacionGuardadaId, setConciliacionGuardadaId] = useState<string | null>(null)
@@ -227,6 +264,7 @@ function NuevaConciliacionSession() {
     runLock.current=true
     const inicioProceso = performance.now()
     setTiempoProcesoMs(null)
+    setRevisionActivaMs(0)
     setIndicadoresIniciales(null)
     setExecutionInputs(null)
     setEtapa("leyendo_compania")
@@ -722,6 +760,7 @@ function NuevaConciliacionSession() {
             {sugerenciasAceptadas.size} agrupaciones aceptadas · {sugerenciasRechazadas.size} rechazadas · {pendientes.filter(m => Boolean(clasificacion[m.id_unico])).length} pendientes clasificados.
             <span className="block text-xs">Conteos actuales, no cantidad de clics ni tiempo de trabajo.</span>
           </div>
+          <div className="card text-sm" data-testid="d007-review-time">Revisión activa estimada: {(revisionActivaMs / 60000).toFixed(1)} min. Ventana de actividad de 60 s; excluye pestaña oculta y pérdida de foco. No mide trabajo fuera de Concilia.</div>
           {tiempoProcesoMs !== null && <div className="card text-sm" data-testid="d007-processing-time"><span className="font-medium">Procesamiento técnico: </span>{(tiempoProcesoMs / 1000).toFixed(2)} s <span className="text-xs">(lectura, normalización y motor; no incluye revisión humana)</span></div>}
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-ink-200 pb-3">
             <div className="flex items-center gap-2">

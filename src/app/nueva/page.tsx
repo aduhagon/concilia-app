@@ -84,6 +84,9 @@ function NuevaConciliacionSession() {
   const [archivoCmp, setArchivoCmp] = useState<File | null>(null)
   const [archivoCont, setArchivoCont] = useState<File | null>(null)
   const [indicadoresIniciales, setIndicadoresIniciales] = useState<{ total: number; exactos: number; revision: number } | null>(null)
+  const [ejecucionAprendizaje,setEjecucionAprendizaje]=useState<string|null>(null)
+  const latestLearningRun=useRef<string|null>(null)
+  const [rechazadosAprendizaje,setRechazadosAprendizaje]=useState<Set<string>>(new Set())
   const [tiempoProcesoMs, setTiempoProcesoMs] = useState<number | null>(null)
   const [resultadoBruto, setResultado] = useState<ResultadoConciliacionConLog | null>(null)
   const [executionInputs, setExecutionInputs] = useState<ExecutionInputs | null>(null)
@@ -273,6 +276,9 @@ function NuevaConciliacionSession() {
     runLock.current=true
     const inicioProceso = performance.now()
     setTiempoProcesoMs(null)
+    latestLearningRun.current=null
+    setEjecucionAprendizaje(null)
+    setRechazadosAprendizaje(new Set())
     setRevisionActivaMs(0)
     setManualMin("")
     setConciliaMin("")
@@ -311,6 +317,9 @@ function NuevaConciliacionSession() {
       if(!sameExecutionInputs(inputs,latestInputs.current)) throw new Error("Los datos de origen cambiaron. Volvé a ejecutar la conciliación.")
       executionCounts.current={company:cmpRaw.filas.length,counterparty:contRaw.filas.length}
       setExecutionInputs(inputs)
+      const learningRun=crypto.randomUUID()
+      latestLearningRun.current=learningRun
+      setEjecucionAprendizaje(learningRun)
       setEtapa("listo")
       setResultado(r)
       setIndicadoresIniciales(resumirPropuestas(r.movimientos))
@@ -917,14 +926,19 @@ function NuevaConciliacionSession() {
 
           {tab === "clasificacion" && (
             <>
-              <AprendizajePanel key={JSON.stringify([grupoId,cuentaProveedorId,contraparteId,periodoLabel,tiempoProcesoMs])}
+              {ejecucionAprendizaje&&<AprendizajePanel key={ejecucionAprendizaje}
+                ejecucion={ejecucionAprendizaje} rechazados={rechazadosAprendizaje}
+                onReject={id=>{
+                  if(saveLock.current||runLock.current||latestLearningRun.current!==ejecucionAprendizaje||!sameExecutionInputs(executionInputs,latestInputs.current))return false
+                  setRechazadosAprendizaje(prev=>new Set([...prev,id]));return true
+                }}
                 cuenta={cuentaProveedorId} contraparte={contraparteId} periodo={periodoLabel}
                 pendientes={pendientes} clasificacion={clasificacion} disabled={guardando||procesando}
                 onAccept={(id,causa)=>{
-                  if(saveLock.current||runLock.current||!sameExecutionInputs(executionInputs,latestInputs.current)||clasificacion[id]||!resultado.movimientos.some(m=>m.id_unico===id&&m.estado==="pendiente"))return false
-                  setClasificacion(prev=>({...prev,[id]:causa}))
+                  if(saveLock.current||runLock.current||latestLearningRun.current!==ejecucionAprendizaje||!sameExecutionInputs(executionInputs,latestInputs.current)||clasificacion[id]||!resultado.movimientos.some(m=>m.id_unico===id&&m.estado==="pendiente"))return false
+                  setClasificacion(prev=>prev[id]?prev:({...prev,[id]:causa}))
                   return true
-                }} />
+                }} />}
               <ClasificadorPendientes pendientes={pendientes} clasificacion={clasificacion} onChange={setClasificacion} />
             </>
           )}

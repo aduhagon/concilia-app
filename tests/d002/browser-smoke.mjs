@@ -43,7 +43,7 @@ const tokens=new Map()
 const authCalls=[], writes=[]
 let reconciliationId=null
 let auditMode="error", auditRequests=0
-const learningAudits=[];let learningMode="error",learningRequests=0
+const learningAudits=[],learningAttempts=[];let learningMode="error",learningRequests=0,learningFeedbackFailure=true
 const auditFixture={id:1,usuario_email:email(supervisor),accion:"login",tabla_afectada:null,registro_id:null,valor_anterior:null,valor_nuevo:null,observacion:"Synthetic audit recovered",created_at:"2026-12-01T00:00:00Z"}
 const clave={tipo:"visual",operaciones:[{op:"campo",valor:"comprobante"}]}
 const plantilla={
@@ -105,6 +105,13 @@ const server=createServer(async(req,res)=>{
     if(url.pathname==="/auth/v1/logout")return response(res,200,{})
     if(url.pathname.startsWith("/rest/v1/rpc/")){
       const rpc=url.pathname.split("/").at(-1)
+      if(rpc==="d008_registrar_feedback"){
+        assert.equal(bearer,service);assert.equal(req.headers.apikey,service);assert.equal(body.p_actor,operator);assert.equal(body.p_contraparte,cp);assert.equal(body.p_anio,2026);assert.equal(body.p_mes,11)
+        assert.equal(body.p_causa,"posterior_msu");assert.ok(["aceptar","rechazar"].includes(body.p_decision));assert.equal(body.p_patron.moneda,"ARS")
+        learningAttempts.push(body)
+        if(learningFeedbackFailure)return response(res,503,{code:"XX000",message:"synthetic audit failure"})
+        learningAudits.push(body);return response(res,200,body.p_evento)
+      }
       if(rpc==="d008_votos_clasificacion"){
         assert.equal(bearer,service);assert.equal(req.headers.apikey,service);assert.equal(body.p_actor,operator);assert.equal(body.p_contraparte,cp);assert.equal(body.p_anio,2026);assert.equal(body.p_mes,11);learningRequests++
         if(learningMode==="error")return response(res,503,{code:"XX000",message:"synthetic unavailable"})
@@ -126,9 +133,6 @@ const server=createServer(async(req,res)=>{
       if(["obtener_ultima_conciliacion_vigente","get_cuentas_operativo","get_cuentas_supervision"].includes(rpc))return response(res,200,[])
       if(["crear_notificaciones_cierre","crear_notificacion_aprobacion","crear_notificacion_reapertura"].includes(rpc))return response(res,200,null)
       throw Error("Unsupported fixture RPC "+rpc)
-    }
-    if(url.pathname==="/rest/v1/auditoria"&&req.method==="POST"&&["aprendizaje_aceptado","aprendizaje_rechazado"].includes(body.accion)){
-      assert.equal(id,operator);assert.equal(body.usuario_id,operator);learningAudits.push(body);return response(res,201,null)
     }
     if(url.pathname.startsWith("/rest/v1/")&&(req.method==="GET"||req.method==="HEAD")){
       if(!id)return response(res,401,{code:"42501",message:"session required"})
@@ -459,10 +463,17 @@ try {
     await waitText("Memoria no disponible")
     learningMode="empty";await click("Consultar memoria aprobada")
     await waitText("No hay sugerencias con evidencia suficiente")
+    await waitText("0 períodos con evidencia")
     learningMode="votes";await click("Consultar memoria aprobada")
     await waitText("3 períodos aprobados coinciden")
+    await waitText("1 aptos")
     const suggestions=()=>js("[...document.querySelectorAll('section[aria-label=\"Sugerencias aprendidas\"] button')].filter(b=>b.textContent==='Aceptar causa').length")
     assert.equal(await suggestions(),2)
+    await click("Aceptar causa")
+    await waitText("No se confirmó la auditoría")
+    assert.equal(await suggestions(),2,"failure must retain both suggestions")
+    assert.equal(await js("[...document.querySelectorAll('select')].filter(e=>e.value==='posterior_msu').length"),0,"failed audit must not apply cause")
+    learningFeedbackFailure=false
     await click("Aceptar causa")
     await waitFor(async()=>await suggestions()===1,"accept removes one suggestion")
     assert.equal(await js("[...document.querySelectorAll('select')].filter(e=>e.value==='posterior_msu').length"),1,"accepted cause reaches manual classification")
@@ -470,7 +481,8 @@ try {
     await waitFor(async()=>await suggestions()===0,"reject removes remaining suggestion")
     assert.equal(await js("[...document.querySelectorAll('select')].filter(e=>e.value==='posterior_msu').length"),1,"rejection must not classify another movement")
     await waitFor(()=>learningAudits.length===2,"both feedback audit requests")
-    assert.deepEqual(learningAudits.map(a=>a.accion).sort(),["aprendizaje_aceptado","aprendizaje_rechazado"])
+    assert.deepEqual(learningAudits.map(a=>a.p_decision).sort(),["aceptar","rechazar"])
+    assert.equal(learningAttempts[0].p_evento,learningAttempts[1].p_evento,"retry uses same event ID")
     const validToken=[...tokens.entries()].filter(([,u])=>u===operator).at(-1)[0]
     const postLearning=async(token,body)=>fetch(app+"/api/aprendizaje",{method:"POST",headers:{"content-type":"application/json",...(token?{authorization:"Bearer "+token}:{})},body:JSON.stringify(body)})
     const body={cuenta:"50000000-0000-0000-0000-000000000001",contraparte:cp,anio:2026,mes:11,actor:supervisor,p_actor:supervisor}
@@ -481,7 +493,7 @@ try {
     assert.equal(secureResponse.status,200);assert.equal(secureResponse.headers.get("cache-control"),"no-store")
     assert.equal((await secureResponse.json()).votos.length,3)
     assert.equal(writes.length,4,"learning did not write reconciliation or approve")
-    console.log("D008 BROWSER PASS: explicit consultation, API error/empty/votes, acceptance and rejection, feedback audit requests, no reconciliation writes (synthetic RPC projection)")
+    console.log("D008.1 BROWSER PASS: maturity, server feedback failure leaves draft unchanged, stable retry ID, acceptance/rejection and no reconciliation writes (synthetic RPC projection)")
   }
 
 } catch(e) {

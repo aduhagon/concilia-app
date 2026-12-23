@@ -17,7 +17,10 @@ Ante error de carga, reintentar; no interpretar error como ausencia de registros
 ## Piloto T10
 Usar datos autorizados de una organización, archivos representativos, conciliación manual independiente y comparación de totales, diferencias, excepciones y firmas. Cero diferencias inexplicadas, cero accesos cruzados y cero pérdida de registros como criterios de aceptación. Registrar incidencias y suspender ante defecto material. No prometer certificación ni recuperación comprobada sin evidencia.
 
-Estado: borrador de aceptación, no cierre técnico ni autorización de producción.
+Estado: regresión técnica integrada aprobada; T08 adenda y T10 protocolo de piloto documentados. No autorización de producción ni aceptación del piloto real.
 
 ## T09 — Runbook de contingencia
 Responsable: administrador autorizado del proyecto. Ante pérdida o corrupción, suspender escrituras, identificar incidente y punto de recuperación, preservar evidencias y verificar disponibilidad del respaldo. Restaurar primero en entorno aislado autorizado; comprobar esquema, conteos, huellas de registros críticos, Auth y archivos Storage, permisos y conciliación de muestra. Registrar duración y pérdida potencial de datos. Autorizar recuperación productiva por separado y verificar antes de reabrir operaciones. No contratar recursos ni ejecutar restauración productiva como parte de D006. Cierre documental con salvedad acordada; no equivale a recuperación integral real comprobada.
+
+## Evidencia final de regresión
+Candidato ensayado 77ec862a9500a3b6c6740c796c925586efab3e94; workflow 51222582385: postgres 158215988497, application 158215988818, rpc 158215989011 success. Guardado, transiciones, cierre y evidencia audit_log bajo revocación candidata aprobados; denegación directa y lectura fixture aprobadas. T07 regresión integrada cerrada; antes de publicación verificar dependencias restantes de escritura audit_log y grants efectivos productivos, consolidar SQL de liberación y autorización. No se afirma cobertura completa de RLS real, navegación, Excel real ni restauración integral. T08 y T10 cierre documental, piloto pendiente. T09 salvedad acordada. Sin cambios productivos.

@@ -81,6 +81,7 @@ function NuevaConciliacionSession() {
   const [plantilla, setPlantilla] = useState<PlantillaProveedor | null>(null)
   const [archivoCmp, setArchivoCmp] = useState<File | null>(null)
   const [archivoCont, setArchivoCont] = useState<File | null>(null)
+  const [tiempoProcesoMs, setTiempoProcesoMs] = useState<number | null>(null)
   const [resultadoBruto, setResultado] = useState<ResultadoConciliacionConLog | null>(null)
   const [executionInputs, setExecutionInputs] = useState<ExecutionInputs | null>(null)
   const currentInputs = useMemo<ExecutionInputs | null>(() => archivoCmp && archivoCont && plantilla && grupoId && cuentaVigente && plantillaScope === selectionScope && plantilla.contraparte_id === contraparteId && periodoLabel ? {
@@ -222,6 +223,8 @@ function NuevaConciliacionSession() {
     if (!plantilla || !archivoCmp || !archivoCont || !currentInputs || runLock.current || saveLock.current || plantilla.contraparte_id!==contraparteId) return
     const inputs=currentInputs
     runLock.current=true
+    const inicioProceso = performance.now()
+    setTiempoProcesoMs(null)
     setExecutionInputs(null)
     setEtapa("leyendo_compania")
     setError(null)
@@ -256,6 +259,7 @@ function NuevaConciliacionSession() {
       setExecutionInputs(inputs)
       setEtapa("listo")
       setResultado(r)
+      setTiempoProcesoMs(performance.now() - inicioProceso)
       setTab("papel")
     } catch (e) {
       setEtapa("error")
@@ -708,6 +712,7 @@ function NuevaConciliacionSession() {
 
       {resultado && papel && (
         <section className="space-y-4">
+          {tiempoProcesoMs !== null && <div className="card text-sm" data-testid="d007-processing-time"><span className="font-medium">Procesamiento técnico: </span>{(tiempoProcesoMs / 1000).toFixed(2)} s <span className="text-xs">(lectura, normalización y motor; no incluye revisión humana)</span></div>}
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-ink-200 pb-3">
             <div className="flex items-center gap-2">
               <PasoNum num="4" />

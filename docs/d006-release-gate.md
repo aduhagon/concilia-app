@@ -24,3 +24,6 @@ Responsable: administrador autorizado del proyecto. Ante pérdida o corrupción,
 
 ## Evidencia final de regresión
 Candidato ensayado 77ec862a9500a3b6c6740c796c925586efab3e94; workflow 51222582385: postgres 158215988497, application 158215988818, rpc 158215989011 success. Guardado, transiciones, cierre y evidencia audit_log bajo revocación candidata aprobados; denegación directa y lectura fixture aprobadas. T07 regresión integrada cerrada; antes de publicación verificar dependencias restantes de escritura audit_log y grants efectivos productivos, consolidar SQL de liberación y autorización. No se afirma cobertura completa de RLS real, navegación, Excel real ni restauración integral. T08 y T10 cierre documental, piloto pendiente. T09 salvedad acordada. Sin cambios productivos.
+
+## Preflight productivo de auditoría (solo lectura)
+Catálogo confirma SELECT/INSERT/UPDATE/DELETE/TRUNCATE concedidos a anon, authenticated y service_role en public.audit_log. TRUNCATE no está sujeto a RLS. Tres funciones públicas referencian audit_log: cerrar_periodo SECURITY DEFINER propietario postgres; d002_guardar_conciliacion y d002_transicion_conciliacion SECURITY INVOKER propietario postgres. Mantener permisos service_role. Pendiente revisar llamadas directas en aplicación y consolidar paquete. No se ejecutó DDL ni DML productivo.

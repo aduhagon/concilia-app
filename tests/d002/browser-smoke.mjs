@@ -250,6 +250,20 @@ try {
     }
     await cdp("Emulation.clearDeviceMetricsOverride")
   }
+  if(process.env.D007_PRODUCTIVITY==="1"){
+    await waitText("Productividad de conciliación")
+    for(const id of ["d007-proposals","d007-human-decisions","d007-review-time","d007-processing-time"]){
+      assert.equal(await js("!!document.querySelector('[data-testid="+id+"]')"),true,id)
+    }
+    await js("Array.from(document.querySelectorAll('summary')).find(e=>e.textContent.includes('Simular valor de productividad')).click()")
+    const scope='section[aria-label="Productividad de conciliación"] details input'
+    for(const [i,v] of ["90","30","15","80"].entries()){
+      await js("(()=>{const e=document.querySelectorAll("+q(scope)+")["+i+"];Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,"+q(v)+");e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));})()")
+    }
+    await waitText("USD 1200.00/mes")
+    await waitText("66.7%")
+    console.log("PASS: D007 productivity panel and economic scenario")
+  }
   await measure("new-review")
   await click("Decisiones (2)")
   await waitText("Decisiones individuales del motor")

@@ -2,7 +2,7 @@
 
 export const dynamic = "force-dynamic"
 
-import { resumirPropuestas } from "@/lib/productividad"
+import { resumirPropuestas, intervaloActivo, compararEsfuerzo } from "@/lib/productividad"
 import { useEffect, useLayoutEffect, useState, useMemo, useRef } from "react"
 import { useRouter } from "next/navigation"
 import { supabase } from "@/lib/supabase-client"
@@ -108,7 +108,7 @@ function NuevaConciliacionSession() {
   const [valorHora, setValorHora] = useState("")
   const [frecuenciaMensual, setFrecuenciaMensual] = useState("")
   const comparacionValida = manualMin.trim() !== "" && conciliaMin.trim() !== "" && Number.isFinite(Number(manualMin)) && Number.isFinite(Number(conciliaMin)) && Number(manualMin) > 0 && Number(conciliaMin) >= 0
-  const horasLiberadas = comparacionValida ? (Number(manualMin) - Number(conciliaMin)) / 60 : null
+  const horasLiberadas = comparacionValida ? compararEsfuerzo(manualMin, conciliaMin)?.horas ?? null : null
   const proyeccionValida = valorHora.trim() !== "" && frecuenciaMensual.trim() !== "" && Number.isFinite(Number(valorHora)) && Number.isFinite(Number(frecuenciaMensual)) && Number(valorHora) >= 0 && Number(frecuenciaMensual) >= 0 && Number.isInteger(Number(frecuenciaMensual))
 
   const revisionDisponible = Boolean(resultado) && !guardando
@@ -121,7 +121,7 @@ function NuevaConciliacionSession() {
       const desde = anterior
       anterior = ahora
       if (document.hidden || !document.hasFocus() || ultimaActividad === null) return
-      const delta = Math.max(0, Math.min(ahora, ultimaActividad + 60000) - Math.max(desde, ultimaActividad))
+      const delta = intervaloActivo(desde, ahora, ultimaActividad, !document.hidden, document.hasFocus())
       if (delta > 0) setRevisionActivaMs(v => v + delta)
     }
     const actividad = () => {

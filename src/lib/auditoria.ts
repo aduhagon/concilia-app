@@ -16,6 +16,8 @@ export type AccionAuditoria =
   | "conciliacion_creada"
   | "conciliacion_estado"
   | "conciliacion_exportada"
+  | "aprendizaje_aceptado"
+  | "aprendizaje_rechazado"
   | "match_manual"
   | "match_anulado"
   | "plantilla_creada"

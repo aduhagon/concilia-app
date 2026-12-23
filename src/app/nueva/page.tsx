@@ -717,6 +717,11 @@ function NuevaConciliacionSession() {
       {resultado && papel && (
         <section className="space-y-4">
           {indicadoresIniciales && <div className="card text-sm" data-testid="d007-proposals">Movimientos procesados: {indicadoresIniciales.total} · Propuestas sin diferencia: {indicadoresIniciales.exactos} · Otros estados para revisar: {indicadoresIniciales.revision}. Propuestas iniciales del motor, no validadas.</div>}
+          <div className="card text-sm" data-testid="d007-human-decisions">
+            <span className="font-medium">Decisiones de revisión actuales: </span>
+            {sugerenciasAceptadas.size} agrupaciones aceptadas · {sugerenciasRechazadas.size} rechazadas · {pendientes.filter(m => Boolean(clasificacion[m.id_unico])).length} pendientes clasificados.
+            <span className="block text-xs">Conteos actuales, no cantidad de clics ni tiempo de trabajo.</span>
+          </div>
           {tiempoProcesoMs !== null && <div className="card text-sm" data-testid="d007-processing-time"><span className="font-medium">Procesamiento técnico: </span>{(tiempoProcesoMs / 1000).toFixed(2)} s <span className="text-xs">(lectura, normalización y motor; no incluye revisión humana)</span></div>}
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-ink-200 pb-3">
             <div className="flex items-center gap-2">

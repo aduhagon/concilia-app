@@ -429,6 +429,7 @@ try {
 
   if(process.env.GITHUB_REF==="refs/heads/draft/concilia-d008-learning"){
     stage="D008 supervised learning browser fixture"
+    plantilla.mapeo_compania.moneda="moneda";plantilla.mapeo_contraparte.moneda="moneda"
     await login(operator)
     await nav("/nueva")
     await waitFor(()=>js("Array.from(document.querySelectorAll('select option')).some(e=>e.value==="+q(cp)+")"),"supplier option")
@@ -443,7 +444,7 @@ try {
     const pendingFiles=[join(tmp,"pending-company.xlsx"),join(tmp,"pending-supplier.xlsx")]
     for(let i=0;i<2;i++){
       const book=XLSX.utils.book_new()
-      XLSX.utils.book_append_sheet(book,XLSX.utils.json_to_sheet(i?[{fecha:"2026-12-10",tipo:"FC",comprobante:"B-001",importe:50}]:[{fecha:"2026-12-10",tipo:"FAC",comprobante:"A-010",importe:100},{fecha:"2026-12-11",tipo:"FAC",comprobante:"A-020",importe:150}]),"Synthetic")
+      XLSX.utils.book_append_sheet(book,XLSX.utils.json_to_sheet(i?[{fecha:"2026-12-10",tipo:"FC",comprobante:"B-001",importe:50,moneda:"ARS"}]:[{fecha:"2026-12-10",tipo:"FAC",comprobante:"A-010",importe:100,moneda:"ARS"},{fecha:"2026-12-11",tipo:"FAC",comprobante:"A-020",importe:150,moneda:"ARS"}]),"Synthetic")
       writeFileSync(pendingFiles[i],XLSX.write(book,{bookType:"xlsx",type:"buffer"}))
     }
     const d=(await cdp("DOM.getDocument")).root.nodeId
@@ -464,8 +465,10 @@ try {
     assert.equal(await suggestions(),2)
     await click("Aceptar causa")
     await waitFor(async()=>await suggestions()===1,"accept removes one suggestion")
+    assert.equal(await js("[...document.querySelectorAll('select')].filter(e=>e.value==='posterior_msu').length"),1,"accepted cause reaches manual classification")
     await click("Rechazar")
     await waitFor(async()=>await suggestions()===0,"reject removes remaining suggestion")
+    assert.equal(await js("[...document.querySelectorAll('select')].filter(e=>e.value==='posterior_msu').length"),1,"rejection must not classify another movement")
     await waitFor(()=>learningAudits.length===2,"both feedback audit requests")
     assert.deepEqual(learningAudits.map(a=>a.accion).sort(),["aprendizaje_aceptado","aprendizaje_rechazado"])
     const validToken=[...tokens.entries()].filter(([,u])=>u===operator).at(-1)[0]

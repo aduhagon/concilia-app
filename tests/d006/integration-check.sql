@@ -28,6 +28,28 @@ DO $audit$ BEGIN IF EXISTS(SELECT 1 FROM public.audit_log WHERE grupo_id='200000
 SELECT set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000001',true);
 DO $audit$ BEGIN IF EXISTS(SELECT 1 FROM public.audit_log) THEN RAISE EXCEPTION 'Operator transactional audit visible'; END IF; END $audit$;
 RESET ROLE;
+-- Minimal operational audit projection, observed ownership policy.
+CREATE TABLE public.auditoria (usuario_id uuid NOT NULL, accion text NOT NULL);
+ALTER TABLE public.auditoria ENABLE ROW LEVEL SECURITY;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.auditoria TO authenticated;
+CREATE POLICY auditoria_insert ON public.auditoria FOR INSERT TO authenticated WITH CHECK (usuario_id = auth.uid());
+CREATE POLICY auditoria_select ON public.auditoria FOR SELECT TO authenticated USING (usuario_id IN (SELECT u.id FROM public.usuarios u WHERE u.grupo_id=public.get_mi_grupo_id()));
+INSERT INTO public.auditoria VALUES ('10000000-0000-0000-0000-000000000001','fixture');
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000002',true);
+DO $oper$ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM public.auditoria WHERE accion='fixture') THEN RAISE EXCEPTION 'Own group audit missing'; END IF;
+ BEGIN INSERT INTO public.auditoria VALUES ('10000000-0000-0000-0000-000000000001','forged'); RAISE EXCEPTION 'Forged actor allowed'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ UPDATE public.auditoria SET accion='changed' WHERE accion='fixture';
+ IF FOUND THEN RAISE EXCEPTION 'Audit update allowed'; END IF;
+ DELETE FROM public.auditoria WHERE accion='fixture';
+ IF FOUND THEN RAISE EXCEPTION 'Audit delete allowed'; END IF;
+END $oper$;
+INSERT INTO public.auditoria VALUES ('10000000-0000-0000-0000-000000000002','own');
+SELECT set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000003',true);
+DO $oper$ BEGIN IF EXISTS(SELECT 1 FROM public.auditoria) THEN RAISE EXCEPTION 'Foreign operational audit visible'; END IF; END $oper$;
+RESET ROLE;
 ROLLBACK;
+SELECT 'D006 operational audit projection PASS' AS evidence;
 SELECT 'D006 transactional audit read fixture PASS' AS evidence;
 SELECT 'D006 integrated historical access PASS' AS evidence;

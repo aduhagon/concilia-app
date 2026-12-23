@@ -33,6 +33,7 @@ CREATE TABLE public.auditoria (usuario_id uuid NOT NULL, accion text NOT NULL);
 ALTER TABLE public.auditoria ENABLE ROW LEVEL SECURITY;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.auditoria TO authenticated;
 CREATE POLICY auditoria_insert ON public.auditoria FOR INSERT TO authenticated WITH CHECK (usuario_id = auth.uid());
+GRANT SELECT (id, grupo_id) ON public.usuarios TO authenticated;
 CREATE POLICY auditoria_select ON public.auditoria FOR SELECT TO authenticated USING (usuario_id IN (SELECT u.id FROM public.usuarios u WHERE u.grupo_id=public.get_mi_grupo_id()));
 INSERT INTO public.auditoria VALUES ('10000000-0000-0000-0000-000000000001','fixture');
 SET ROLE authenticated;

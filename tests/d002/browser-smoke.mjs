@@ -43,6 +43,7 @@ const tokens=new Map()
 const authCalls=[], writes=[]
 let reconciliationId=null
 let auditMode="error", auditRequests=0
+const learningAudits=[];let learningMode="error",learningRequests=0
 const auditFixture={id:1,usuario_email:email(supervisor),accion:"login",tabla_afectada:null,registro_id:null,valor_anterior:null,valor_nuevo:null,observacion:"Synthetic audit recovered",created_at:"2026-12-01T00:00:00Z"}
 const clave={tipo:"visual",operaciones:[{op:"campo",valor:"comprobante"}]}
 const plantilla={
@@ -104,6 +105,11 @@ const server=createServer(async(req,res)=>{
     if(url.pathname==="/auth/v1/logout")return response(res,200,{})
     if(url.pathname.startsWith("/rest/v1/rpc/")){
       const rpc=url.pathname.split("/").at(-1)
+      if(rpc==="d008_votos_clasificacion"){
+        assert.equal(bearer,service);assert.equal(req.headers.apikey,service);assert.equal(body.p_actor,operator);assert.equal(body.p_contraparte,cp);assert.equal(body.p_anio,2026);assert.equal(body.p_mes,11);learningRequests++
+        if(learningMode==="error")return response(res,503,{code:"XX000",message:"synthetic unavailable"})
+        return response(res,200,learningMode==="empty"?[]:[1,2,3].map(m=>({origen:"compania",tipo_original:"FAC",tipo_normalizado:"factura",moneda:"ARS",signo_ars:1,signo_usd:0,periodo:202600+m,causa:"posterior_msu"})))
+      }
       if(rpc==="d002_guardar_conciliacion"||rpc==="d002_transicion_conciliacion"){
         if(bearer!==service||req.headers.apikey!==service)return response(res,403,{code:"42501",message:"fixture denies non-service RPC"})
         const args=rpc==="d002_guardar_conciliacion"
@@ -120,6 +126,9 @@ const server=createServer(async(req,res)=>{
       if(["obtener_ultima_conciliacion_vigente","get_cuentas_operativo","get_cuentas_supervision"].includes(rpc))return response(res,200,[])
       if(["crear_notificaciones_cierre","crear_notificacion_aprobacion","crear_notificacion_reapertura"].includes(rpc))return response(res,200,null)
       throw Error("Unsupported fixture RPC "+rpc)
+    }
+    if(url.pathname==="/rest/v1/auditoria"&&req.method==="POST"&&["aprendizaje_aceptado","aprendizaje_rechazado"].includes(body.accion)){
+      assert.equal(id,operator);assert.equal(body.usuario_id,operator);learningAudits.push(body);return response(res,201,null)
     }
     if(url.pathname.startsWith("/rest/v1/")&&(req.method==="GET"||req.method==="HEAD")){
       if(!id)return response(res,401,{code:"42501",message:"session required"})
@@ -416,6 +425,61 @@ try {
   assert.ok(auditRequests>=4)
   assert.equal(writes.length,4)
   console.log("D006 AUDIT PASS: failure distinct from empty, export blocked during error and retry, recovered data, no writes")
+
+
+  if(process.env.GITHUB_REF==="refs/heads/draft/concilia-d008-learning"){
+    stage="D008 supervised learning browser fixture"
+    await login(operator)
+    await nav("/nueva")
+    await waitFor(()=>js("Array.from(document.querySelectorAll('select option')).some(e=>e.value==="+q(cp)+")"),"supplier option")
+    await js("(()=>{const e=Array.from(document.querySelectorAll('select')).find(s=>Array.from(s.options).some(o=>o.value==="+q(cp)+"));e.value="+q(cp)+";e.dispatchEvent(new Event('change',{bubbles:true}));return true})()")
+    await waitText("Plantilla lista")
+    await click("Texto libre")
+    await setInput('input[placeholder="Ej: Mayo 2026, Q1 2026, etc."]',"Noviembre 2026")
+    await waitText("Archivos del período")
+    for(const [label,value] of [["Saldo final Compañía ARS","250"],["Saldo final Contraparte ARS","50"]]){
+      await js("(()=>{const l=[...document.querySelectorAll('label')].find(e=>e.textContent.trim()==="+q(label)+");const e=l.parentElement.querySelector('input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,"+q(value)+");e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));return true})()")
+    }
+    const pendingFiles=[join(tmp,"pending-company.xlsx"),join(tmp,"pending-supplier.xlsx")]
+    for(let i=0;i<2;i++){
+      const book=XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(book,XLSX.utils.json_to_sheet(i?[{fecha:"2026-12-10",tipo:"FC",comprobante:"B-001",importe:50}]:[{fecha:"2026-12-10",tipo:"FAC",comprobante:"A-010",importe:100},{fecha:"2026-12-11",tipo:"FAC",comprobante:"A-020",importe:150}]),"Synthetic")
+      writeFileSync(pendingFiles[i],XLSX.write(book,{bookType:"xlsx",type:"buffer"}))
+    }
+    const d=(await cdp("DOM.getDocument")).root.nodeId
+    const up=(await cdp("DOM.querySelectorAll",{nodeId:d,selector:"input[type=file]"})).nodeIds
+    for(let i=0;i<2;i++)await cdp("DOM.setFileInputFiles",{nodeId:up[i],files:[pendingFiles[i]]})
+    await click("Ejecutar conciliación")
+    await waitText("Papel de conciliación")
+    await click("Clasificar pendientes (3)")
+    await waitText("Sugerencias de clasificación")
+    assert.equal(learningRequests,0,"memory must be consulted explicitly")
+    await click("Consultar memoria aprobada")
+    await waitText("Memoria no disponible")
+    learningMode="empty";await click("Consultar memoria aprobada")
+    await waitText("No hay sugerencias con evidencia suficiente")
+    learningMode="votes";await click("Consultar memoria aprobada")
+    await waitText("3 períodos aprobados coinciden")
+    const suggestions=()=>js("[...document.querySelectorAll('section[aria-label=\"Sugerencias aprendidas\"] button')].filter(b=>b.textContent==='Aceptar causa').length")
+    assert.equal(await suggestions(),2)
+    await click("Aceptar causa")
+    await waitFor(async()=>await suggestions()===1,"accept removes one suggestion")
+    await click("Rechazar")
+    await waitFor(async()=>await suggestions()===0,"reject removes remaining suggestion")
+    await waitFor(()=>learningAudits.length===2,"both feedback audit requests")
+    assert.deepEqual(learningAudits.map(a=>a.accion).sort(),["aprendizaje_aceptado","aprendizaje_rechazado"])
+    const validToken=[...tokens.entries()].filter(([,u])=>u===operator).at(-1)[0]
+    const postLearning=async(token,body)=>fetch(app+"/api/aprendizaje",{method:"POST",headers:{"content-type":"application/json",...(token?{authorization:"Bearer "+token}:{})},body:JSON.stringify(body)})
+    const body={cuenta:"50000000-0000-0000-0000-000000000001",contraparte:cp,anio:2026,mes:11,actor:supervisor,p_actor:supervisor}
+    assert.equal((await postLearning(null,body)).status,401)
+    assert.equal((await postLearning("invalid",body)).status,401)
+    assert.equal((await postLearning(validToken,{...body,mes:13})).status,400)
+    const secureResponse=await postLearning(validToken,body)
+    assert.equal(secureResponse.status,200);assert.equal(secureResponse.headers.get("cache-control"),"no-store")
+    assert.equal((await secureResponse.json()).votos.length,3)
+    assert.equal(writes.length,4,"learning did not write reconciliation or approve")
+    console.log("D008 BROWSER PASS: explicit consultation, API error/empty/votes, acceptance and rejection, feedback audit requests, no reconciliation writes (synthetic RPC projection)")
+  }
 
 } catch(e) {
   console.error("Browser smoke failed at",stage,e.message, "browser errors:",browserErrors.slice(-8))

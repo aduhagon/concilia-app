@@ -50,7 +50,19 @@ INSERT INTO public.auditoria VALUES ('10000000-0000-0000-0000-000000000002','own
 SELECT set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000003',true);
 DO $oper$ BEGIN IF EXISTS(SELECT 1 FROM public.auditoria) THEN RAISE EXCEPTION 'Foreign operational audit visible'; END IF; END $oper$;
 RESET ROLE;
+-- Candidate privilege hardening, disposable transaction only.
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.audit_log FROM PUBLIC, anon, authenticated;
+DO $priv$ BEGIN
+ IF has_table_privilege('authenticated','public.audit_log','INSERT') OR has_table_privilege('authenticated','public.audit_log','UPDATE') OR has_table_privilege('authenticated','public.audit_log','DELETE') OR has_table_privilege('authenticated','public.audit_log','TRUNCATE') THEN RAISE EXCEPTION 'Direct audit write privilege remains'; END IF;
+END $priv$;
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000002',true);
+DO $priv$ BEGIN
+ BEGIN INSERT INTO public.audit_log(usuario_id,grupo_id,accion) VALUES(auth.uid(),public.get_mi_grupo_id(),'synthetic-forgery'); RAISE EXCEPTION 'Direct audit insertion allowed'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $priv$;
+RESET ROLE;
 ROLLBACK;
+SELECT 'D006 transactional audit direct write denial PASS' AS evidence;
 SELECT 'D006 operational audit projection PASS' AS evidence;
 SELECT 'D006 transactional audit read fixture PASS' AS evidence;
 SELECT 'D006 integrated historical access PASS' AS evidence;

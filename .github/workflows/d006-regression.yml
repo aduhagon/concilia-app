@@ -154,7 +154,8 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -d d002_schema_integration -v d006_audit_hardening=1 -f tests/d005/migration-package-check.sql
       - name: Apply D006 after consolidated D005 and verify historical access
         run: |
-          psql -X -v ON_ERROR_STOP=1 -d d002_schema_integration -f tests/d006/rpc-hardening.sql
+          sha256sum tests/d006/release-package.sql
+          psql -X -v ON_ERROR_STOP=1 -d d002_schema_integration -f tests/d006/release-package.sql
           psql -X -v ON_ERROR_STOP=1 -d d002_schema_integration -f tests/d006/integration-check.sql
       - name: Restore consolidated D005 synthetic backup and compare evidence
         env:

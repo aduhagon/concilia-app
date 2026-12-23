@@ -22,11 +22,11 @@ CREATE POLICY audit_log_select ON public.audit_log FOR SELECT TO authenticated U
 GRANT SELECT ON public.audit_log TO authenticated;
 SET ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000002',true);
-DO $ BEGIN IF NOT EXISTS(SELECT 1 FROM public.audit_log WHERE grupo_id='20000000-0000-0000-0000-000000000001') THEN RAISE EXCEPTION 'Supervisor audit missing'; END IF; END $;
+DO $audit$ BEGIN IF NOT EXISTS(SELECT 1 FROM public.audit_log WHERE grupo_id='20000000-0000-0000-0000-000000000001') THEN RAISE EXCEPTION 'Supervisor audit missing'; END IF; END $audit$;
 SELECT set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000003',true);
-DO $ BEGIN IF EXISTS(SELECT 1 FROM public.audit_log WHERE grupo_id='20000000-0000-0000-0000-000000000001') THEN RAISE EXCEPTION 'Foreign audit visible'; END IF; END $;
+DO $audit$ BEGIN IF EXISTS(SELECT 1 FROM public.audit_log WHERE grupo_id='20000000-0000-0000-0000-000000000001') THEN RAISE EXCEPTION 'Foreign audit visible'; END IF; END $audit$;
 SELECT set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000001',true);
-DO $ BEGIN IF EXISTS(SELECT 1 FROM public.audit_log) THEN RAISE EXCEPTION 'Operator transactional audit visible'; END IF; END $;
+DO $audit$ BEGIN IF EXISTS(SELECT 1 FROM public.audit_log) THEN RAISE EXCEPTION 'Operator transactional audit visible'; END IF; END $audit$;
 RESET ROLE;
 ROLLBACK;
 SELECT 'D006 transactional audit read fixture PASS' AS evidence;

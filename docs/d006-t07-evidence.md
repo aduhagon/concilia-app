@@ -44,3 +44,7 @@ Consulta de catálogo de producción exclusivamente lectura: ambas tablas RLS ac
 ## Aislamiento transaccional de lectura
 
 Workflow 51210034314: application 209/209 y RPC success, postgres failure por delimitadores SQL de fixture. Corrección definitiva 6ed7cb646b708fa72692731c02ca399d2d59b338. Workflow 51210507751: rpc 158175698481, postgres 158175699147, application 158175699257 success. Logs postgres: D006 transactional audit read fixture PASS y D006 integrated historical access PASS. Política SELECT observada reproducida en transacción desechable con rollback: supervisor propio visible, supervisor ajeno y operador sin acceso. No prueba la segunda tabla ni escritura directa ni acceso HTTP real. Sin cambios productivos.
+
+## Auditoría operativa: proyección mínima
+
+Workflow 51213493820 falló postgres por permiso de lectura usuarios ausente en fixture. Corrección a09e2a5de664185c242325c087936e9c278883e4 concede SELECT(id,grupo_id) solo en transacción desechable. Workflow 51214232512: application 158188156132, postgres 158188156647, rpc 158188156950 success. Logs postgres: D006 operational audit projection PASS, D006 transactional audit read fixture PASS, D006 integrated historical access PASS. Proyección operativa valida lectura propia, aislamiento cruzado, rechazo de suplantación, inserción propia y ausencia de modificación/eliminación. No reproduce excepción superadmin ni todos los grants/RLS reales de usuarios ni API HTTP. Pendiente escritura directa audit_log. Sin cambios productivos.

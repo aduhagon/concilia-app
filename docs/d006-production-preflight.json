@@ -1,0 +1,73 @@
+{
+  "backup": "2026-12-22T06:01:39Z user screenshot; storage binaries excluded",
+  "funcs": [
+    {
+      "signature": "d005_puede_invitar(uuid,text,uuid)",
+      "definition": "CREATE OR REPLACE FUNCTION public.d005_puede_invitar(p_grupo uuid, p_rol text, p_creador uuid)\n RETURNS boolean\n LANGUAGE sql\n STABLE SECURITY DEFINER\n SET search_path TO ''\nAS $function$\n SELECT EXISTS(SELECT 1 FROM public.usuarios u WHERE u.id=p_creador AND u.id=auth.uid()\n AND u.grupo_id=p_grupo AND u.activo IS TRUE AND u.primer_login IS FALSE\n AND ((u.rol='supervisor' AND p_rol='operativo') OR (u.rol='admin' AND p_rol IN ('operativo','supervisor'))))\n$function$\n",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}"
+    },
+    {
+      "signature": "escalar_reclamos_vencidos()",
+      "definition": "CREATE OR REPLACE FUNCTION public.escalar_reclamos_vencidos()\n RETURNS integer\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\nDECLARE v_count integer; v_group uuid;\nBEGIN\n SELECT grupo_id INTO v_group FROM public.usuarios WHERE id=auth.uid() AND activo IS TRUE AND primer_login IS FALSE AND rol IN ('admin','supervisor');\n IF v_group IS NULL THEN RAISE EXCEPTION 'Actor denied' USING ERRCODE='42501'; END IF;\n UPDATE public.reclamos SET escalado=true,escalado_fecha=now(),escalado_por=auth.uid(),\n prioridad=CASE prioridad WHEN 'baja' THEN 'normal' WHEN 'normal' THEN 'alta' ELSE 'critica' END,updated_at=now()\n WHERE grupo_id=v_group AND estado IN ('abierto','en_seguimiento') AND fecha_limite<CURRENT_DATE AND escalado=false;\n GET DIAGNOSTICS v_count=ROW_COUNT;\n RETURN v_count;\nEND $function$\n",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}"
+    },
+    {
+      "signature": "get_cuentas_operativo(uuid)",
+      "definition": "CREATE OR REPLACE FUNCTION public.get_cuentas_operativo(p_usuario_id uuid)\n RETURNS TABLE(id uuid, nombre text, cuit text, categoria text, sociedad text, prox_conciliacion date, prox_alerta date, ultima_id uuid, ultima_periodo_label text, ultima_diferencia_ars numeric, ultima_created_at timestamp with time zone, ultima_saldo_compania numeric, ultima_estado text, total_conciliaciones bigint)\n LANGUAGE sql\n STABLE SECURITY DEFINER\n SET search_path TO 'public'\nAS $function$\n  SELECT\n    c.id, c.nombre, c.cuit, c.categoria, c.sociedad,\n    c.prox_conciliacion, c.prox_alerta,\n    uc.id, uc.periodo_label, uc.diferencia_final_ars, uc.created_at,\n    uc.saldo_final_compania_ars, uc.estado,\n    COALESCE(tc.total, 0)\n  FROM contrapartes c\n  LEFT JOIN LATERAL (\n    SELECT id, periodo_label, diferencia_final_ars, created_at,\n           saldo_final_compania_ars, estado\n    FROM conciliaciones\n    WHERE contraparte_id = c.id\n    ORDER BY created_at DESC\n    LIMIT 1\n  ) uc ON true\n  LEFT JOIN (\n    SELECT contraparte_id, COUNT(*) AS total\n    FROM conciliaciones\n    GROUP BY contraparte_id\n  ) tc ON tc.contraparte_id = c.id\n  WHERE c.conciliador_id = p_usuario_id\n    AND c.activo = true\n    AND c.grupo_id = get_mi_grupo_id()\n  ORDER BY c.nombre;\n$function$\n",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}"
+    },
+    {
+      "signature": "get_cuentas_supervision()",
+      "definition": "CREATE OR REPLACE FUNCTION public.get_cuentas_supervision()\n RETURNS TABLE(id uuid, nombre text, cuit text, tipo text, categoria text, sociedad text, activo boolean, prox_conciliacion date, prox_alerta date, ultima_id uuid, ultima_created_at timestamp with time zone, ultima_diferencia_ars numeric, ultima_estado text, total_conciliaciones bigint)\n LANGUAGE sql\n STABLE SECURITY DEFINER\n SET search_path TO 'public'\nAS $function$\n  SELECT\n    c.id, c.nombre, c.cuit, c.tipo, c.categoria,\n    c.sociedad, c.activo, c.prox_conciliacion, c.prox_alerta,\n    uc.id, uc.created_at, uc.diferencia_final_ars, uc.estado,\n    COALESCE(tc.total, 0)\n  FROM contrapartes c\n  LEFT JOIN LATERAL (\n    SELECT id, created_at, diferencia_final_ars, estado\n    FROM conciliaciones\n    WHERE contraparte_id = c.id\n    ORDER BY created_at DESC\n    LIMIT 1\n  ) uc ON true\n  LEFT JOIN (\n    SELECT contraparte_id, COUNT(*) AS total\n    FROM conciliaciones\n    GROUP BY contraparte_id\n  ) tc ON tc.contraparte_id = c.id\n  WHERE c.activo = true\n    AND c.grupo_id = get_mi_grupo_id()\n  ORDER BY c.nombre;\n$function$\n",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}"
+    }
+  ],
+  "acl": [
+    {
+      "acl": "{postgres=arwdDxtm/postgres,anon=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres}",
+      "rls": true
+    }
+  ],
+  "rows": [
+    {
+      "tabla": "conciliaciones",
+      "n": 4,
+      "hash": "e3078f5d5fafbf319ac878d7b0c50a116e9c66c5cd56a4672aa18a9e89d33da1"
+    },
+    {
+      "tabla": "periodos",
+      "n": 3,
+      "hash": "192c6a6334096364a742a0681dedc6bd03245cd9ca526e1bc708690a91569cf7"
+    },
+    {
+      "tabla": "movimientos",
+      "n": 102,
+      "hash": "59b4f954e76fdad99007e1377f2dcd4d59deae2bd6b8b80d691c956f36ea0e61"
+    },
+    {
+      "tabla": "firmas_conciliacion",
+      "n": 5,
+      "hash": "e6cf9942667983e245cda5ae6ee7f18006a59991ef45e02229046691c6d59739"
+    },
+    {
+      "tabla": "conciliacion_historial",
+      "n": 6,
+      "hash": "49a08588e32b4012df9b0d2bb59580203ba6c5c3a8b8e535059c51f9064f2ddc"
+    },
+    {
+      "tabla": "audit_log",
+      "n": 3,
+      "hash": "b4859f9a2c7c8c7f3278dc717895745f51b303b1a03792d55a73e77f2e09ba70"
+    },
+    {
+      "tabla": "auditoria",
+      "n": 13,
+      "hash": "034495bb46897b017fc3a052402222a40d8814e630b270a2b8cf56a1c2f51893"
+    },
+    {
+      "tabla": "archivos_fuente",
+      "n": 4,
+      "hash": "963664f9a3f4e1556e45b5dd2e551da9e390ac2a273c8ccf8a803023def55e55"
+    }
+  ]
+}

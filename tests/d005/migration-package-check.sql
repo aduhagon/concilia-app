@@ -90,6 +90,9 @@ CREATE POLICY allow_upload_assets ON storage.objects FOR INSERT TO anon,authenti
 CREATE POLICY allow_update_assets ON storage.objects FOR UPDATE TO anon,authenticated USING(bucket_id='assets');
 INSERT INTO storage.objects(bucket_id,name) VALUES ('assets','20000000-0000-0000-0000-000000000001/logo.png'),('assets','20000000-0000-0000-0000-000000000002/logo.png');
 \ir migration-package.sql
+\if :{?d006_audit_hardening}
+\ir ../d006/audit-hardening.sql
+\endif
 DO $verify$ BEGIN
  IF EXISTS(SELECT 1 FROM baseline_evidence b FULL JOIN public.conciliaciones c USING(id) WHERE b.payload IS DISTINCT FROM to_jsonb(c)) THEN RAISE EXCEPTION 'Historical header changed'; END IF;
  IF has_table_privilege('authenticated','public.conciliaciones','INSERT') OR has_table_privilege('authenticated','public.notificaciones','INSERT') OR has_column_privilege('authenticated','public.invitaciones','rol','UPDATE') THEN RAISE EXCEPTION 'Direct write remains'; END IF;
@@ -106,6 +109,7 @@ RESET ROLE;
 DO $verify$ BEGIN
  IF (SELECT count(*) FROM public.notificaciones)<>2 OR (SELECT count(*) FROM public.firmas_conciliacion)<>2 OR (SELECT estado FROM public.periodos WHERE id='60000000-0000-0000-0000-000000000001')<>'cerrado' THEN RAISE EXCEPTION 'Integrated evidence missing'; END IF;
 END $verify$;
+DO $audit$ BEGIN IF (SELECT count(*) FROM public.audit_log WHERE accion='conciliacion_estado' AND entidad_id='70000000-0000-0000-0000-000000000099')<>2 OR (SELECT count(*) FROM public.audit_log WHERE accion='periodo_cerrado' AND entidad_id='60000000-0000-0000-0000-000000000001')<>1 THEN RAISE EXCEPTION 'Transactional audit evidence missing'; END IF; END $audit$;
 SELECT 'D005 PASS: exact consolidated package preserves historical header and integrates transition, notifications, signatures and period closure' AS evidence;
 
 SET ROLE authenticated;

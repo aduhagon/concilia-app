@@ -535,3 +535,97 @@ describe("D005 accepted group evidence and summary",()=>{
   expect(aceptarAgrupacion(modified,id,new Set())).toBeNull()
  })
 })
+
+
+// D006: deterministic scale baseline; timing is informational, correctness is mandatory.
+describe("D006 — escala de coincidencias por clave", () => {
+  for (const pairs of [500, 2500, 5000]) {
+    it(`preserva coincidencias individuales con ${pairs * 2} movimientos`, () => {
+      const input = Array.from({ length: pairs }, (_, i) => [
+        movClave({ id_unico: `c-${i}`, origen: "compania", tipo_original: "FAC", importe_ars: 1000 + i, comprobante: `DOC-${i}` }),
+        movClave({ id_unico: `x-${i}`, origen: "contraparte", tipo_original: "FC", importe_ars: 1000 + i, comprobante: `DOC-${i}` }),
+      ]).flat()
+      const config = plantilla()
+      const start = performance.now()
+      const result = conciliar(input, config)
+      const elapsed = performance.now() - start
+      expect(result.movimientos).toHaveLength(pairs * 2)
+      const byId = new Map(result.movimientos.map(m => [m.id_unico, m]))
+      expect(byId.size).toBe(pairs * 2)
+      for (let i = 0; i < pairs; i++) {
+        expect(byId.get(`c-${i}`)?.estado).toBe("conciliado")
+        expect(byId.get(`c-${i}`)?.match_id).toBe(`x-${i}`)
+        expect(byId.get(`x-${i}`)?.match_id).toBe(`c-${i}`)
+      }
+      console.log(`D006 SCALE rows=${pairs * 2} elapsed_ms=${elapsed.toFixed(2)}`)
+    }, 30000)
+  }
+})
+
+
+describe("D006 — escala importe/fecha y ambigüedad", () => {
+  for (const pairs of [500, 2500, 5000]) {
+    for (const scenario of ["unique", "unmatched", "ambiguous"] as const) {
+      it(`${scenario}: ${pairs * 2} movimientos`, () => {
+        const input = Array.from({ length: pairs }, (_, i) => [
+          mov({ id_unico: `c-${i}`, origen: "compania", tipo_original: "PAGO", importe_ars: scenario === "ambiguous" ? 1000 : 1000 + i * 10 }),
+          mov({ id_unico: `x-${i}`, origen: "contraparte", tipo_original: "PAGO", importe_ars: scenario === "ambiguous" ? 1000 : 1000 + i * 10 + (scenario === "unmatched" ? 5 : 0) }),
+        ]).flat()
+        const config = plantilla()
+        const start = performance.now()
+        const result = conciliar(input, config)
+        const elapsed = performance.now() - start
+        expect(result.movimientos).toHaveLength(pairs * 2)
+        const byId = new Map(result.movimientos.map(m => [m.id_unico, m]))
+        expect(byId.size).toBe(pairs * 2)
+        for (let i = 0; i < pairs; i++) {
+          const c = byId.get(`c-${i}`)
+          const x = byId.get(`x-${i}`)
+          if (scenario === "unique") {
+            expect(c?.estado).toBe("conciliado")
+            expect(c?.match_id).toBe(x?.id_unico)
+            expect(x?.match_id).toBe(c?.id_unico)
+          } else {
+            expect(c?.estado).toBe("pendiente")
+            expect(x?.estado).toBe("pendiente")
+            expect(c?.match_id).toBeFalsy()
+            expect(x?.match_id).toBeFalsy()
+          }
+        }
+        if (scenario !== "unique") expect(result.sugerencias_agrupadas).toHaveLength(0)
+        console.log(`D006 SCALE_AMOUNT scenario=${scenario} rows=${pairs * 2} elapsed_ms=${elapsed.toFixed(2)}`)
+      }, 30000)
+    }
+  }
+})
+
+describe("D006 — evidencia de unicidad y límites de agrupación",()=>{
+ const p=(id:string,origen:"compania"|"contraparte",importe_ars:number,day=15)=>mov({id_unico:id,origen,tipo_original:"PAGO",importe_ars,fecha:new Date(Date.UTC(2024,4,day))})
+ it("preserva el conteo completo de candidatos de un par aceptado",()=>{
+  const rows=[p("a","compania",100),p("b","contraparte",100),p("c","contraparte",100,16),p("d","contraparte",100,17)]
+  for(const input of [rows,[...rows].reverse()]){
+   const r=conciliar(input,plantilla())
+   expect(r.decisiones).toHaveLength(1)
+   expect(r.decisiones[0]).toMatchObject({mov_compania_id_unico:"a",mov_contraparte_id_unico:"b",candidatos_evaluados:3,evidencia:{unicidad_reciproca:true,distancia_dias:0}})
+  }
+ })
+ it("no corta ante empate de distancia positiva si existe candidato exacto posterior",()=>{
+  const rows=[p("a","compania",100),p("b","contraparte",100,14),p("c","contraparte",100,16),p("d","contraparte",100)]
+  expect(conciliar(rows,plantilla()).decisiones[0]).toMatchObject({mov_contraparte_id_unico:"d",candidatos_evaluados:3})
+ })
+ it("rechaza empate recíproco aunque la búsqueda directa sea única",()=>{
+  const r=conciliar([p("a","compania",100),p("b","compania",100),p("c","contraparte",100)],plantilla())
+  expect(r.decisiones).toHaveLength(0)
+ })
+ for(const n of [5,25,26]){
+  it(`mide límite de agrupación con ${n} candidatos`,()=>{
+   const rows=[p("a","compania",60),p("b","compania",40),...Array.from({length:n-2},(_,i)=>p("extra"+i,"compania",1000+i*10)),p("target","contraparte",100)]
+   const start=performance.now()
+   const r=conciliar(rows,plantilla())
+   const elapsed=performance.now()-start
+   expect(r.sugerencias_agrupadas).toHaveLength(n<=25?1:0)
+   if(n<=25)expect(r.sugerencias_agrupadas[0].movs_lado_n).toEqual(["a","b"])
+   console.log(`D006 GROUP candidates=${n} elapsed_ms=${elapsed.toFixed(2)}`)
+  })
+ }
+})

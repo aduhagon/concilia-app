@@ -9,7 +9,7 @@ import {
   CheckCircle2, AlertCircle, ArrowRight, Building2,
   Plus, Clock, Bell, TrendingUp, Users, Calendar, Timer
 } from "lucide-react"
-import { formatNumCompact, formatNum, antiguedad } from "@/lib/format"
+import { presentarDiferencia } from "@/lib/diferencia-dashboard"
 import CategoriaBadge from "@/components/CategoriaBadge"
 import { calcularEstado, tieneAlertaSemanal, compararUrgencia } from "@/lib/estado-cuenta"
 
@@ -50,6 +50,7 @@ export default function HomePage() {
   const [nombre, setNombre] = useState("")
   const [usuarioId, setUsuarioId] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(false)
 
   const [cuentas, setCuentas] = useState<CuentaOperativo[]>([])
 
@@ -61,10 +62,94 @@ export default function HomePage() {
   const [pendientesAprobacion, setPendientesAprobacion] = useState<ConcPendienteAprobacion[]>([])
 
   useEffect(() => {
+    let vigente = true
+    async function cargarCuentasOperativo(uid: string) {
+      const { data, error } = await supabase
+        .rpc("get_cuentas_operativo", { p_usuario_id: uid })
+
+      if (error) { console.error("get_cuentas_operativo:", error); throw new Error("No se pudo cargar el tablero") }
+
+      const items: CuentaOperativo[] = (data ?? []).map((c: any) => ({
+        id: c.id,
+        nombre: c.nombre,
+        cuit: c.cuit,
+        categoria: c.categoria,
+        sociedad: c.sociedad,
+        prox_conciliacion: c.prox_conciliacion,
+        prox_alerta: c.prox_alerta,
+        ultima_conc: c.ultima_id ? {
+          id: c.ultima_id,
+          periodo_label: c.ultima_periodo_label,
+          diferencia_final_ars: c.ultima_diferencia_ars,
+          created_at: c.ultima_created_at,
+          saldo_final_compania_ars: c.ultima_saldo_compania,
+          estado: c.ultima_estado,
+        } : null,
+        total_conciliaciones: Number(c.total_conciliaciones),
+        estado: calcularEstado({
+          ultima_conciliacion: c.ultima_created_at ?? null,
+          prox_conciliacion: c.prox_conciliacion,
+          categoria: c.categoria,
+        }),
+        alerta_semanal: tieneAlertaSemanal(c.categoria, c.prox_alerta),
+      }))
+
+      items.sort(compararUrgencia)
+      if (vigente) setCuentas(items)
+    }
+
+    async function cargarStatsSupervision() {
+      const { data, error } = await supabase
+        .rpc("get_cuentas_supervision")
+
+      if (error) { console.error("get_cuentas_supervision:", error); throw new Error("No se pudo cargar el tablero") }
+
+      let conciliadas = 0, vencidas = 0, pendientes = 0, alertas = 0
+
+      for (const c of data ?? []) {
+        const estado = calcularEstado({
+          ultima_conciliacion: c.ultima_created_at ?? null,
+          prox_conciliacion: c.prox_conciliacion,
+          categoria: c.categoria,
+        })
+        if (estado === "conciliada") conciliadas++
+        else if (estado === "vencida") vencidas++
+        else pendientes++
+        if (tieneAlertaSemanal(c.categoria, c.prox_alerta)) alertas++
+      }
+
+      if (vigente) setStatsSuper({
+        total: data?.length ?? 0,
+        conciliadas, vencidas, pendientes, alertas,
+      })
+    }
+
+    // B: cargar conciliaciones cerradas esperando aprobación, ordenadas por antigüedad
+    async function cargarPendientesAprobacion() {
+      const { data, error } = await supabase
+        .from("conciliaciones")
+        .select("id, periodo_label, cerrado_fecha, diferencia_final_ars, contrapartes(nombre)")
+        .eq("estado", "cerrado_operativo")
+        .order("cerrado_fecha", { ascending: true }) // más antiguas primero
+        .limit(20)
+
+      if (error) { throw new Error("No se pudo cargar el tablero") }
+      if (vigente) setPendientesAprobacion(
+        (data ?? []).map((c: any) => ({
+          id: c.id,
+          contraparte_nombre: c.contrapartes?.nombre ?? "—",
+          periodo_label: c.periodo_label,
+          cerrado_fecha: c.cerrado_fecha,
+          diferencia_final_ars: c.diferencia_final_ars,
+        }))
+      )
+    }
+
     async function cargar() {
       try {
         const { data: { user } } = await supabase.auth.getUser()
-        if (!user) return
+        if (!vigente) return
+        if (!user) { setLoadError(true); return }
 
         const { data: u, error: errUsuario } = await supabase
           .from("usuarios")
@@ -72,9 +157,11 @@ export default function HomePage() {
           .eq("id", user.id)
           .maybeSingle()
 
-        if (errUsuario) { console.error("[home] error al leer usuario:", errUsuario); return }
-        if (!u) { console.error("[home] no se encontró la fila del usuario", user.id); return }
+        if (!vigente) return
+        if (errUsuario) { console.error("[home] error al leer usuario:", errUsuario); setLoadError(true); return }
+        if (!u) { console.error("[home] no se encontró la fila del usuario", user.id); setLoadError(true); return }
 
+        if (!["operativo", "supervisor", "admin"].includes(u.rol)) { setLoadError(true); return }
         setNombre(u.nombre)
         setRol(u.rol as Rol)
         setUsuarioId(user.id)
@@ -89,93 +176,14 @@ export default function HomePage() {
         }
       } catch (e) {
         console.error("[home] error inesperado al cargar:", e)
+        if (vigente) setLoadError(true)
       } finally {
-        setLoading(false)
+        if (vigente) setLoading(false)
       }
     }
-    cargar()
+    void cargar()
+    return () => { vigente = false }
   }, [])
-
-  async function cargarCuentasOperativo(uid: string) {
-    const { data, error } = await supabase
-      .rpc("get_cuentas_operativo", { p_usuario_id: uid })
-
-    if (error) { console.error("get_cuentas_operativo:", error); return }
-
-    const items: CuentaOperativo[] = (data ?? []).map((c: any) => ({
-      id: c.id,
-      nombre: c.nombre,
-      cuit: c.cuit,
-      categoria: c.categoria,
-      sociedad: c.sociedad,
-      prox_conciliacion: c.prox_conciliacion,
-      prox_alerta: c.prox_alerta,
-      ultima_conc: c.ultima_id ? {
-        id: c.ultima_id,
-        periodo_label: c.ultima_periodo_label,
-        diferencia_final_ars: c.ultima_diferencia_ars,
-        created_at: c.ultima_created_at,
-        saldo_final_compania_ars: c.ultima_saldo_compania,
-        estado: c.ultima_estado,
-      } : null,
-      total_conciliaciones: Number(c.total_conciliaciones),
-      estado: calcularEstado({
-        ultima_conciliacion: c.ultima_created_at ?? null,
-        prox_conciliacion: c.prox_conciliacion,
-        categoria: c.categoria,
-      }),
-      alerta_semanal: tieneAlertaSemanal(c.categoria, c.prox_alerta),
-    }))
-
-    items.sort(compararUrgencia)
-    setCuentas(items)
-  }
-
-  async function cargarStatsSupervision() {
-    const { data, error } = await supabase
-      .rpc("get_cuentas_supervision")
-
-    if (error) { console.error("get_cuentas_supervision:", error); return }
-
-    let conciliadas = 0, vencidas = 0, pendientes = 0, alertas = 0
-
-    for (const c of data ?? []) {
-      const estado = calcularEstado({
-        ultima_conciliacion: c.ultima_created_at ?? null,
-        prox_conciliacion: c.prox_conciliacion,
-        categoria: c.categoria,
-      })
-      if (estado === "conciliada") conciliadas++
-      else if (estado === "vencida") vencidas++
-      else pendientes++
-      if (tieneAlertaSemanal(c.categoria, c.prox_alerta)) alertas++
-    }
-
-    setStatsSuper({
-      total: data?.length ?? 0,
-      conciliadas, vencidas, pendientes, alertas,
-    })
-  }
-
-  // B: cargar conciliaciones cerradas esperando aprobación, ordenadas por antigüedad
-  async function cargarPendientesAprobacion() {
-    const { data } = await supabase
-      .from("conciliaciones")
-      .select("id, periodo_label, cerrado_fecha, diferencia_final_ars, contrapartes(nombre)")
-      .eq("estado", "cerrado_operativo")
-      .order("cerrado_fecha", { ascending: true }) // más antiguas primero
-      .limit(20)
-
-    setPendientesAprobacion(
-      (data ?? []).map((c: any) => ({
-        id: c.id,
-        contraparte_nombre: c.contrapartes?.nombre ?? "—",
-        periodo_label: c.periodo_label,
-        cerrado_fecha: c.cerrado_fecha,
-        diferencia_final_ars: c.diferencia_final_ars,
-      }))
-    )
-  }
 
   const pct = statsSuper.total > 0
     ? Math.round((statsSuper.conciliadas / statsSuper.total) * 100) : 0
@@ -185,6 +193,10 @@ export default function HomePage() {
 
   if (loading) {
     return <div className="text-sm text-ink-400 text-center py-16">Cargando…</div>
+  }
+
+  if (loadError || !rol) {
+    return <div className="p-6"><div className="card space-y-3" role="alert"><h1 className="h-section">No pudimos cargar el tablero</h1><p className="text-sm text-ink-600">No se puede confirmar el estado de tus cuentas. Intentá nuevamente.</p><button className="btn btn-primary" onClick={() => window.location.reload()}>Reintentar</button></div></div>
   }
 
   // ══════════════════════════════════════════════
@@ -201,7 +213,7 @@ export default function HomePage() {
       <div className="px-6 py-6 space-y-6">
 
         {/* Saludo */}
-        <div className="flex items-end justify-between border-b border-ink-200 pb-6">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-ink-200 pb-6">
           <div>
             <div className="text-2xs uppercase tracking-[0.2em] text-ink-500 mb-2">
               {mesLabel}
@@ -286,14 +298,14 @@ export default function HomePage() {
     <div className="px-6 py-6 space-y-6">
 
       {/* Saludo */}
-      <div className="flex items-end justify-between border-b border-ink-200 pb-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-ink-200 pb-6">
         <div>
           <div className="text-2xs uppercase tracking-[0.2em] text-ink-500 mb-2">
             {mesLabel}
           </div>
           <h1 className="h-page">Hola, {nombre.split(" ")[0]} 👋</h1>
           <p className="text-ink-600 mt-1 text-sm">
-            Resumen del cierre mensual — Grupo MSU
+            Resumen del cierre mensual de tu organización
           </p>
         </div>
         <Link href="/supervisor" className="btn btn-primary">
@@ -350,7 +362,7 @@ export default function HomePage() {
               <Timer size={15} className="text-warn" />
               Esperando tu aprobación
               <span className="text-2xs font-normal bg-warn-light text-warn px-2 py-0.5 rounded-full">
-                {pendientesAprobacion.length}
+                {pendientesAprobacion.length === 20 ? "20+" : pendientesAprobacion.length}
               </span>
             </div>
             <Link href="/supervisor" className="text-2xs text-ink-400 hover:text-accent">
@@ -370,7 +382,7 @@ export default function HomePage() {
                 : diasEspera >= 3 ? "bg-danger-light"
                 : diasEspera >= 1 ? "bg-warn-light"
                 : "bg-ok-light"
-              const difOk = conc.diferencia_final_ars !== null && Math.abs(conc.diferencia_final_ars) < 1
+              const { cero: difOk, texto: difTexto } = presentarDiferencia(conc.diferencia_final_ars)
 
               return (
                 <Link
@@ -403,7 +415,7 @@ export default function HomePage() {
                     <div className="text-right hidden md:block">
                       <div className="text-2xs text-ink-400">Diferencia</div>
                       <div className={`text-xs font-mono font-semibold ${difOk ? "text-ok" : "text-warn"}`}>
-                        {difOk ? "✓ $0" : conc.diferencia_final_ars !== null ? `$${Math.abs(conc.diferencia_final_ars).toLocaleString("es-AR")}` : "—"}
+                        {difTexto}
                       </div>
                     </div>
                     {/* Badge de días en espera */}
@@ -458,8 +470,8 @@ function GrupoCuentas({ titulo, subtitulo, cuentas, rol }: {
 }
 
 function CuentaRow({ c, rol }: { c: CuentaOperativo; rol: Rol }) {
-  const dif = c.ultima_conc?.diferencia_final_ars ?? 0
-  const difOk = Math.abs(dif) < 1
+  const dif = c.ultima_conc?.diferencia_final_ars ?? null
+  const { cero: difOk, texto: difTexto } = presentarDiferencia(dif)
 
   // Días para vencer (negativo = ya venció)
   const hoy0 = new Date(); hoy0.setHours(0, 0, 0, 0)
@@ -539,7 +551,7 @@ function CuentaRow({ c, rol }: { c: CuentaOperativo; rol: Rol }) {
           <div className="text-right">
             <div className="text-2xs text-ink-400">Diferencia</div>
             <div className={`text-xs font-mono font-semibold ${difOk ? "text-ok" : "text-warn"}`}>
-              {difOk ? "✓ $0" : formatNum(dif)}
+              {difTexto}
             </div>
           </div>
         )}

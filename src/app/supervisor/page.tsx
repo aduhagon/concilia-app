@@ -80,6 +80,7 @@ function diasHasta(iso: string | null): number | null {
 export default function SupervisorPage() {
   const [cuentas, setCuentas] = useState<CuentaEstado[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(false)
   const [filtroEstado, setFiltroEstado] = useState("")
   const [filtroCategoria, setFiltroCategoria] = useState("")
   const [filtroSociedad, setFiltroSociedad] = useState("")
@@ -96,7 +97,8 @@ export default function SupervisorPage() {
 
   useEffect(() => {
     async function cargar() {
-      const [{ data: cuentasData, error }, { data: periodosData }, { data: reclamosData }] = await Promise.all([
+      try {
+      const [{ data: cuentasData, error }, { data: periodosData, error: periodosError }, { data: reclamosData, error: reclamosError }] = await Promise.all([
         supabase.rpc("get_cuentas_supervision"),
         supabase
           .from("periodos")
@@ -107,7 +109,7 @@ export default function SupervisorPage() {
         supabase.rpc("get_reclamos_activos"),
       ])
 
-      if (error) { console.error("get_cuentas_supervision:", error) }
+      if (error || periodosError || reclamosError) throw new Error("No se pudo cargar la supervisión")
 
       const items: CuentaEstado[] = (cuentasData ?? []).map((c: any) => ({
         id: c.id,
@@ -138,9 +140,10 @@ export default function SupervisorPage() {
       if (periodosData && periodosData.length > 0) {
         const avances = await Promise.all(
           periodosData.map(async (p: any) => {
-            const { data: av } = await supabase
+            const { data: av, error: avanceError } = await supabase
               .rpc("get_avance_periodo", { p_periodo_id: p.id })
-            const a = av?.[0] ?? { total: 0, aprobadas: 0, cerradas: 0, en_proceso: 0, pct_aprobado: 0 }
+            if (avanceError || !av?.[0]) throw new Error("No se pudo verificar el avance del período")
+            const a = av[0]
             return {
               id: p.id,
               label: p.label,
@@ -161,7 +164,12 @@ export default function SupervisorPage() {
 
       if (reclamosData) setReclamos(reclamosData as ReclamoActivo[])
 
-      setLoading(false)
+      } catch (e) {
+        console.error("Error al cargar supervisión:", e)
+        setLoadError(true)
+      } finally {
+        setLoading(false)
+      }
     }
     cargar()
   }, [])
@@ -300,17 +308,20 @@ export default function SupervisorPage() {
     }
   }
 
+  if (loading) return <div role="status" className="p-6 text-sm">Cargando tablero…</div>
+  if (loadError) return <div className="p-6"><div role="alert" className="card space-y-3"><h1 className="h-section">No pudimos verificar el tablero de cierre</h1><p className="text-sm">Reintentá antes de exportar o cerrar períodos.</p><button className="btn btn-primary" onClick={() => window.location.reload()}>Reintentar</button></div></div>
+
   return (
     <div className="px-6 py-6 space-y-6">
 
       {/* Header */}
-      <div className="flex items-end justify-between border-b border-ink-200 pb-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-ink-200 pb-6">
         <div>
           <div className="text-2xs uppercase tracking-[0.2em] text-ink-500 mb-2">
             Supervisión · {mesLabel}
           </div>
           <h1 className="h-page">Tablero de cierre</h1>
-          <p className="text-ink-600 mt-1 text-sm">Estado de conciliaciones — Grupo MSU</p>
+          <p className="text-ink-600 mt-1 text-sm">Estado de conciliaciones de tu organización</p>
         </div>
         <button
           onClick={exportarExcel}
@@ -382,6 +393,7 @@ export default function SupervisorPage() {
         <div className="panel overflow-hidden">
           <button
             onClick={() => setPeriodosExpanded(v => !v)}
+            aria-expanded={periodosExpanded}
             className="w-full flex items-center justify-between px-4 py-3 hover:bg-ink-50 transition-colors"
           >
             <div className="flex items-center gap-2">
@@ -472,6 +484,7 @@ export default function SupervisorPage() {
         <div className="panel overflow-hidden">
           <button
             onClick={() => setReclamosExpanded(v => !v)}
+            aria-expanded={reclamosExpanded}
             className="w-full flex items-center justify-between px-4 py-3 hover:bg-ink-50 transition-colors"
           >
             <div className="flex items-center gap-2">

@@ -2,20 +2,22 @@
 
 import { useState } from "react"
 import { supabase } from "@/lib/supabase-client"
-import { useRouter } from "next/navigation"
 import { Eye, EyeOff, AlertCircle } from "lucide-react"
 import loginBg from "./login-bg.png"
 
 export default function LoginPage() {
-  const router = useRouter()
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [showPass, setShowPass] = useState(false)
   const [cargando, setCargando] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const [aviso, setAviso] = useState<string | null>(null)
+  const [recuperando, setRecuperando] = useState(false)
+
   async function ingresar(e: React.FormEvent) {
     e.preventDefault()
+    setAviso(null)
     if (!email.trim()) { setError("Ingresá tu email"); return }
     if (!password) { setError("Ingresá tu contraseña"); return }
     setCargando(true)
@@ -64,12 +66,21 @@ export default function LoginPage() {
 
   async function recuperarPassword() {
     if (!email.trim()) { setError("Ingresá tu email primero"); return }
-    const { error } = await supabase.auth.resetPasswordForEmail(
-      email.trim().toLowerCase(),
-      { redirectTo: `${window.location.origin}/cambiar-password` }
-    )
-    if (error) setError("No se pudo enviar el email")
-    else { setError(null); alert("Email de recuperación enviado. Revisá tu bandeja.") }
+    setRecuperando(true)
+    setError(null)
+    setAviso(null)
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(
+        email.trim().toLowerCase(),
+        { redirectTo: `${window.location.origin}/cambiar-password` }
+      )
+      if (error) setError("No se pudo enviar el email")
+      else setAviso("Si el email está registrado, recibirás las instrucciones de recuperación.")
+    } catch {
+      setError("No se pudo enviar el email. Intentá nuevamente.")
+    } finally {
+      setRecuperando(false)
+    }
   }
 
   return (
@@ -113,9 +124,11 @@ export default function LoginPage() {
         <div className="bg-white p-6">
           <form onSubmit={ingresar} className="space-y-4">
             <div>
-              <label className="label">Email</label>
+              <label htmlFor="login-email" className="label">Email</label>
               <input
                 type="email"
+                id="login-email"
+                autoComplete="username"
                 value={email}
                 onChange={e => { setEmail(e.target.value); setError(null) }}
                 placeholder="usuario@empresa.com"
@@ -125,10 +138,12 @@ export default function LoginPage() {
             </div>
 
             <div>
-              <label className="label">Contraseña</label>
+              <label htmlFor="login-password" className="label">Contraseña</label>
               <div className="relative">
                 <input
                   type={showPass ? "text" : "password"}
+                  id="login-password"
+                  autoComplete="current-password"
                   value={password}
                   onChange={e => { setPassword(e.target.value); setError(null) }}
                   placeholder="••••••••"
@@ -137,6 +152,8 @@ export default function LoginPage() {
                 <button
                   type="button"
                   onClick={() => setShowPass(v => !v)}
+                  aria-label={showPass ? "Ocultar contraseña" : "Mostrar contraseña"}
+                  aria-pressed={showPass}
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-400 hover:text-ink-700"
                 >
                   {showPass ? <EyeOff size={14} /> : <Eye size={14} />}
@@ -145,17 +162,19 @@ export default function LoginPage() {
               <button
                 type="button"
                 onClick={recuperarPassword}
+                disabled={recuperando || cargando}
                 className="text-2xs text-ink-500 hover:text-accent mt-2"
               >
-                ¿Olvidaste tu contraseña?
+                {recuperando ? "Enviando…" : "¿Olvidaste tu contraseña?"}
               </button>
             </div>
 
             {error && <ErrorMsg msg={error} />}
+            {aviso && <p role="status" className="text-xs text-ink-700 bg-ink-100 rounded px-3 py-2">{aviso}</p>}
 
             <button
               type="submit"
-              disabled={cargando || !email.trim() || !password}
+              disabled={cargando || recuperando || !email.trim() || !password}
               className="w-full py-2.5 text-sm font-semibold text-white rounded disabled:opacity-40 transition-all"
               style={{ background: "#2B5CE6" }}
             >
@@ -177,7 +196,7 @@ export default function LoginPage() {
 
 function ErrorMsg({ msg }: { msg: string }) {
   return (
-    <div className="flex items-center gap-2 text-xs text-danger bg-danger-light border border-danger/20 px-3 py-2">
+    <div role="alert" className="flex items-center gap-2 text-xs text-danger bg-danger-light border border-danger/20 px-3 py-2">
       <AlertCircle size={13} className="flex-shrink-0" />
       {msg}
     </div>

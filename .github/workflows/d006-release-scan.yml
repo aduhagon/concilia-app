@@ -1,0 +1,29 @@
+name: D006 release dependency scan
+on:
+  push:
+    branches: [draft/concilia-d006-stabilization]
+    paths: ['.github/workflows/d006-release-scan.yml']
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Inventory direct transactional audit references
+        shell: bash
+        run: |
+          git rev-parse HEAD
+          git ls-files src | wc -l
+          if git grep -n -i audit_log -- src; then
+            echo 'Review source references before release'
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 1
+          fi
+          echo 'D006 PASS: no literal audit_log reference in tracked src'
+          sha256sum tests/d006/release-package.sql

@@ -42,11 +42,12 @@ export async function registrar(
   registro: RegistroAuditoria
 ): Promise<void> {
   try {
-    const { data: { user } } = await supabase.auth.getUser()
+    const { data: { user }, error: authError } = await supabase.auth.getUser()
+    if (authError || !user) throw new Error("No se pudo identificar al actor de auditoría")
 
-    await supabase.from("auditoria").insert({
-      usuario_id:     user?.id ?? null,
-      usuario_email:  user?.email ?? null,
+    const { error } = await supabase.from("auditoria").insert({
+      usuario_id:     user.id,
+      usuario_email:  user.email ?? null,
       accion:         registro.accion,
       tabla_afectada: registro.tabla_afectada ?? null,
       registro_id:    registro.registro_id ?? null,
@@ -54,6 +55,7 @@ export async function registrar(
       valor_nuevo:    registro.valor_nuevo ?? null,
       observacion:    registro.observacion ?? null,
     })
+    if (error) throw error
   } catch (err) {
     // El log nunca debe interrumpir el flujo principal
     console.error("[auditoria] Error al registrar:", err)

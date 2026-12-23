@@ -240,7 +240,12 @@ function matchPorImporteFecha(compania:MovimientoResultado[],contraparte:Movimie
       if(!Number.isFinite(d)||d>ventanaDias||!importesExactos(a,b,tolerancia))continue
       count++
       if(d<dist){one=b;dist=d;ties=1}
-      else if(d===dist)ties++
+      else if(d===dist){
+        ties++
+        // Zero is the minimum possible distance. A tie here can never
+        // become unique; candidate count is only audited for accepted pairs.
+        if(dist===0)return {one:null,count,dist}
+      }
     }
     return {one:ties===1?one:null,count,dist}
   }

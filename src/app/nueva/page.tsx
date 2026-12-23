@@ -103,6 +103,14 @@ function NuevaConciliacionSession() {
   const [error, setError] = useState<string | null>(null)
   const [guardando, setGuardando] = useState(false)
   const [revisionActivaMs, setRevisionActivaMs] = useState(0)
+  const [manualMin, setManualMin] = useState("")
+  const [conciliaMin, setConciliaMin] = useState("")
+  const [valorHora, setValorHora] = useState("")
+  const [frecuenciaMensual, setFrecuenciaMensual] = useState("")
+  const comparacionValida = manualMin.trim() !== "" && conciliaMin.trim() !== "" && Number.isFinite(Number(manualMin)) && Number.isFinite(Number(conciliaMin)) && Number(manualMin) > 0 && Number(conciliaMin) >= 0
+  const horasLiberadas = comparacionValida ? (Number(manualMin) - Number(conciliaMin)) / 60 : null
+  const proyeccionValida = valorHora.trim() !== "" && frecuenciaMensual.trim() !== "" && Number.isFinite(Number(valorHora)) && Number.isFinite(Number(frecuenciaMensual)) && Number(valorHora) >= 0 && Number(frecuenciaMensual) >= 0 && Number.isInteger(Number(frecuenciaMensual))
+
   const revisionDisponible = Boolean(resultado) && !guardando
   useEffect(() => {
     if (!revisionDisponible) return
@@ -265,6 +273,10 @@ function NuevaConciliacionSession() {
     const inicioProceso = performance.now()
     setTiempoProcesoMs(null)
     setRevisionActivaMs(0)
+    setManualMin("")
+    setConciliaMin("")
+    setValorHora("")
+    setFrecuenciaMensual("")
     setIndicadoresIniciales(null)
     setExecutionInputs(null)
     setEtapa("leyendo_compania")
@@ -761,6 +773,22 @@ function NuevaConciliacionSession() {
             <span className="block text-xs">Conteos actuales, no cantidad de clics ni tiempo de trabajo.</span>
           </div>
           <div className="card text-sm" data-testid="d007-review-time">Revisión activa estimada: {(revisionActivaMs / 60000).toFixed(1)} min. Ventana de actividad de 60 s; excluye pestaña oculta y pérdida de foco. No mide trabajo fuera de Concilia.</div>
+          <details className="card text-sm">
+            <summary className="font-medium cursor-pointer">Simular valor de productividad</summary>
+            <p className="text-xs mt-2">Ingresá tiempos activos comparables del proceso completo. Los datos son locales y no se guardan.</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
+              <label>Tiempo manual (min)<input className="input w-full" type="number" min="0" step="any" value={manualMin} onChange={e=>setManualMin(e.target.value)} /></label>
+              <label>Tiempo con Concilia (min)<input className="input w-full" type="number" min="0" step="any" value={conciliaMin} onChange={e=>setConciliaMin(e.target.value)} /></label>
+              <label>Valor hora (USD)<input className="input w-full" type="number" min="0" step="any" value={valorHora} onChange={e=>setValorHora(e.target.value)} /></label>
+              <label>Conciliaciones mensuales comparables<input className="input w-full" type="number" min="0" step="1" value={frecuenciaMensual} onChange={e=>setFrecuenciaMensual(e.target.value)} /></label>
+            </div>
+            {horasLiberadas !== null && <div className="mt-3 space-y-1">
+              <p>Variación de capacidad por conciliación: {horasLiberadas.toFixed(2)} h</p>
+              <p>Reducción de tiempo: {(horasLiberadas * 60 / Number(manualMin) * 100).toFixed(1)}%</p>
+              {proyeccionValida && <p>Valor estimado de capacidad: USD {(horasLiberadas * Number(valorHora) * Number(frecuenciaMensual)).toFixed(2)}/mes · USD {(horasLiberadas * Number(valorHora) * Number(frecuenciaMensual) * 12).toFixed(2)}/año</p>}
+            </div>}
+            <p className="text-xs mt-2">Simulación, no ahorro financiero demostrado. Valores negativos indican mayor esfuerzo.</p>
+          </details>
           {tiempoProcesoMs !== null && <div className="card text-sm" data-testid="d007-processing-time"><span className="font-medium">Procesamiento técnico: </span>{(tiempoProcesoMs / 1000).toFixed(2)} s <span className="text-xs">(lectura, normalización y motor; no incluye revisión humana)</span></div>}
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-ink-200 pb-3">
             <div className="flex items-center gap-2">

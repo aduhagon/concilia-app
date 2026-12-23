@@ -35,3 +35,8 @@ Evaluación: control lógico de vigencia aprobado; navegación Next.js con solic
 ## Registro de auditoría: detección de errores
 
 Commit 9d10e26ff457598cb0e07d58b2281d5c696b9af5, workflow 51202069411: postgres 158147355150, application 158147355786, rpc 158147355794 success. 204/204 tests, npm 0 vulnerabilidades reportadas, lint 95 (55 errores, 40 advertencias), D006 AUDIT PASS, acceso histórico y fixture RPC PASS. Regresión general; no demuestra específicamente errores de inserción o identidad del helper registrar. Pendiente prueba dedicada y revisión de aislamiento de ambas tablas. Sin cambios en producción.
+
+## Pruebas específicas y catálogo de auditoría
+
+Commit 5480bfed8a9a81285e91cf2f66dfc570b4ffad94; workflow 51203771549: application 158153031367, postgres 158153030717, rpc 158153031330 success. 209/209, cinco pruebas de auditoria.test.ts aprobadas, lint 95 (55 errores, 40 advertencias), D006 AUDIT PASS. Cliente simulado, no prueba RLS real.
+Consulta de catálogo de producción exclusivamente lectura: ambas tablas RLS activado; audit_log SELECT mismo grupo y admin/supervisor, INSERT mismo grupo y usuario auth.uid(); auditoria SELECT superadmin o usuario del mismo grupo, INSERT usuario auth.uid(). Grants authenticated INSERT/UPDATE/DELETE y anon SELECT presentes, sin políticas UPDATE/DELETE ni anon SELECT observadas. No equivale a acceso efectivo; pendiente evaluar helpers, TRUNCATE y escritura directa transaccional. Fixture de lectura audit_log e5b950eb8ec66beb55715b9306af91ec39209eb5, workflow 51210034314 aún en ejecución al registrar. No se modificó producción.

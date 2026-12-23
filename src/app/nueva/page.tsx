@@ -24,6 +24,7 @@ import DecisionesMotorView from "@/components/DecisionesMotorView"
 import EditorSaldos from "@/components/EditorSaldos"
 import EditorAjustes from "@/components/EditorAjustes"
 import ClasificadorPendientes from "@/components/ClasificadorPendientes"
+import AprendizajePanel from "@/components/AprendizajePanel"
 import PapelConciliacionView from "@/components/PapelConciliacionView"
 import { useShortcuts } from "@/lib/use-shortcuts"
 import { useToast } from "@/components/Toast"
@@ -915,11 +916,17 @@ function NuevaConciliacionSession() {
           )}
 
           {tab === "clasificacion" && (
-            <ClasificadorPendientes
-              pendientes={pendientes}
-              clasificacion={clasificacion}
-              onChange={setClasificacion}
-            />
+            <>
+              <AprendizajePanel key={JSON.stringify([grupoId,cuentaProveedorId,contraparteId,periodoLabel,tiempoProcesoMs])}
+                cuenta={cuentaProveedorId} contraparte={contraparteId} periodo={periodoLabel}
+                pendientes={pendientes} clasificacion={clasificacion} disabled={guardando||procesando}
+                onAccept={(id,causa)=>{
+                  if(saveLock.current||runLock.current||!sameExecutionInputs(executionInputs,latestInputs.current)||clasificacion[id]||!resultado.movimientos.some(m=>m.id_unico===id&&m.estado==="pendiente"))return false
+                  setClasificacion(prev=>({...prev,[id]:causa}))
+                  return true
+                }} />
+              <ClasificadorPendientes pendientes={pendientes} clasificacion={clasificacion} onChange={setClasificacion} />
+            </>
           )}
 
           {tab === "ajustes" && (

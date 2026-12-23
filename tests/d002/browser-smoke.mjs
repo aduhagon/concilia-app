@@ -250,6 +250,54 @@ try {
     }
     await cdp("Emulation.clearDeviceMetricsOverride")
   }
+  if(process.env.D007_PRODUCTIVITY==="1"){
+    await waitText("Productividad de conciliación")
+    for(const id of ["d007-proposals","d007-human-decisions","d007-review-time","d007-processing-time"]){
+      assert.equal(await js("!!document.querySelector('[data-testid="+id+"]')"),true,id)
+    }
+    await js("Array.from(document.querySelectorAll('summary')).find(e=>e.textContent.includes('Simular valor de productividad')).click()")
+    const scope='section[aria-label="Productividad de conciliación"] details input'
+    for(const [i,v] of ["90","30","15","80"].entries()){
+      await js("(()=>{const e=document.querySelectorAll("+q(scope)+")["+i+"];Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,"+q(v)+");e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));})()")
+    }
+    await waitText("USD 1200.00/mes")
+    await waitText("66.7%")
+    console.log("PASS: D007 productivity panel and economic scenario")
+    // Exercise actual mounted listeners in disposable Chromium. Explicit focus
+    // emulation makes headless focus deterministic; blur is dispatched as a fixture.
+    stage="D007 review timer and reset"
+    await cdp("Emulation.setFocusEmulationEnabled",{enabled:true})
+    await waitFor(()=>js("document.hasFocus() && !document.hidden"),"focused visible review")
+    await js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Shift'}))")
+    const activeMinutes=()=>js("Number(document.querySelector('[data-testid=d007-review-time]').textContent.match(/([0-9.]+) min/)[1])")
+    await waitFor(async()=>await activeMinutes()>=0.1,"active review accumulates",12000)
+    await js("window.dispatchEvent(new Event('blur'))")
+    const paused=await activeMinutes()
+    await sleep(6500)
+    assert.equal(await activeMinutes(),paused,"blur must stop active review estimate")
+    await js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Shift'}))")
+    await waitFor(async()=>await activeMinutes()>paused,"activity after blur resumes",12000)
+    await click("Volver a ejecutar")
+    await waitText("Papel de conciliación")
+    await waitFor(async()=>await activeMinutes()===0,"new execution resets active review")
+    assert.equal(await js("Array.from(document.querySelectorAll("+q(scope)+")).every(e=>e.value==='')"),true,"new execution resets economic inputs")
+    assert.equal(await has("USD 1200.00/mes"),false)
+    console.log("PASS: D007 mounted review timer accumulates, pauses on blur, resumes and resets with new execution")
+    stage="D007 responsive productivity panel"
+    for(const width of [390,768,1366,1920]){
+      await cdp("Emulation.setDeviceMetricsOverride",{width,height:900,deviceScaleFactor:1,mobile:false})
+      await sleep(150)
+      await js("(()=>{const p=document.querySelector('section[aria-label=\"Productividad de conciliación\"]');p.querySelector('details').open=true})()")
+      const geometry=await js("(()=>{const p=document.querySelector('section[aria-label=\"Productividad de conciliación\"]');const r=p.getBoundingClientRect();return {viewport:innerWidth,left:r.left,right:r.right,client:p.clientWidth,scroll:p.scrollWidth,inputs:[...p.querySelectorAll('input')].map(e=>{const b=e.getBoundingClientRect();return {left:b.left,right:b.right}})}})()")
+      assert.equal(geometry.viewport,width)
+      assert.ok(geometry.left>=-1 && geometry.right<=width+1 && geometry.scroll<=geometry.client+1,JSON.stringify(geometry))
+      for(const input of geometry.inputs)assert.ok(input.left>=geometry.left-1 && input.right<=geometry.right+1,JSON.stringify(geometry))
+      console.log("PASS: D007 panel geometry width="+width+" "+JSON.stringify(geometry))
+    }
+    await cdp("Emulation.clearDeviceMetricsOverride")
+    await cdp("Emulation.setFocusEmulationEnabled",{enabled:false})
+
+  }
   await measure("new-review")
   await click("Decisiones (2)")
   await waitText("Decisiones individuales del motor")

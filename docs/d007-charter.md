@@ -1,0 +1,5 @@
+# D007 — Productividad
+
+Base D006: 1f16ca3012594d20cbde0776ad4dce25fbaf9b6e; Vercel dpl_3kyrmTy5zDHSMYAaKkUKTBL1ewSt READY production. No prueba autenticada real aún.
+
+Objetivo: piloto de siete días, reducir tiempo activo manual al menos 50% respecto a línea base comparable, cero diferencias inexplicadas, cero pérdida de trazabilidad. Meta no demostrada. Medir tiempo activo, tiempo total, movimientos elegibles, coincidencias automáticas correctas, excepciones y retrabajo. Comparar mismos archivos y reglas con revisión independiente. Registrar tamaño, formato, casos ambiguos y agrupados. No usar datos reales en CI ni repositorio. T01 confirmar acceso y preparar ficha piloto; T02 línea base y medición; T03 priorizar cinco fricciones; T04 corregir solo obstáculos materiales en rama; T05 regresión y aceptación. Sin IA externa, infraestructura adicional, cambios productivos ni publicación sin autorización. D008 aprendizaje supervisado y centro de excepciones quedan sujetos a evidencia del piloto. Archivos representativos y tiempos manuales requieren participación del titular.

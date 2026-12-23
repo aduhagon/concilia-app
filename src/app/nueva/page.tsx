@@ -2,6 +2,7 @@
 
 export const dynamic = "force-dynamic"
 
+import { resumirPropuestas, intervaloActivo, compararEsfuerzo } from "@/lib/productividad"
 import { useEffect, useLayoutEffect, useState, useMemo, useRef } from "react"
 import { useRouter } from "next/navigation"
 import { supabase } from "@/lib/supabase-client"
@@ -81,6 +82,8 @@ function NuevaConciliacionSession() {
   const [plantilla, setPlantilla] = useState<PlantillaProveedor | null>(null)
   const [archivoCmp, setArchivoCmp] = useState<File | null>(null)
   const [archivoCont, setArchivoCont] = useState<File | null>(null)
+  const [indicadoresIniciales, setIndicadoresIniciales] = useState<{ total: number; exactos: number; revision: number } | null>(null)
+  const [tiempoProcesoMs, setTiempoProcesoMs] = useState<number | null>(null)
   const [resultadoBruto, setResultado] = useState<ResultadoConciliacionConLog | null>(null)
   const [executionInputs, setExecutionInputs] = useState<ExecutionInputs | null>(null)
   const currentInputs = useMemo<ExecutionInputs | null>(() => archivoCmp && archivoCont && plantilla && grupoId && cuentaVigente && plantillaScope === selectionScope && plantilla.contraparte_id === contraparteId && periodoLabel ? {
@@ -99,6 +102,51 @@ function NuevaConciliacionSession() {
   const procesando = etapa !== "idle" && etapa !== "listo" && etapa !== "error"
   const [error, setError] = useState<string | null>(null)
   const [guardando, setGuardando] = useState(false)
+  const [revisionActivaMs, setRevisionActivaMs] = useState(0)
+  const [manualMin, setManualMin] = useState("")
+  const [conciliaMin, setConciliaMin] = useState("")
+  const [valorHora, setValorHora] = useState("")
+  const [frecuenciaMensual, setFrecuenciaMensual] = useState("")
+  const comparacionValida = manualMin.trim() !== "" && conciliaMin.trim() !== "" && Number.isFinite(Number(manualMin)) && Number.isFinite(Number(conciliaMin)) && Number(manualMin) > 0 && Number(conciliaMin) >= 0
+  const horasLiberadas = comparacionValida ? compararEsfuerzo(manualMin, conciliaMin)?.horas ?? null : null
+  const proyeccionValida = valorHora.trim() !== "" && frecuenciaMensual.trim() !== "" && Number.isFinite(Number(valorHora)) && Number.isFinite(Number(frecuenciaMensual)) && Number(valorHora) >= 0 && Number(frecuenciaMensual) >= 0 && Number.isInteger(Number(frecuenciaMensual))
+
+  const revisionDisponible = Boolean(resultado) && !guardando
+  useEffect(() => {
+    if (!revisionDisponible) return
+    let ultimaActividad: number | null = null
+    let anterior = performance.now()
+    const tick = () => {
+      const ahora = performance.now()
+      const desde = anterior
+      anterior = ahora
+      if (document.hidden || !document.hasFocus() || ultimaActividad === null) return
+      const delta = intervaloActivo(desde, ahora, ultimaActividad, !document.hidden, document.hasFocus())
+      if (delta > 0) setRevisionActivaMs(v => v + delta)
+    }
+    const actividad = () => {
+      if (!document.hidden && document.hasFocus()) {
+        tick()
+        ultimaActividad = performance.now()
+      }
+    }
+    const detener = () => { ultimaActividad = null; anterior = performance.now() }
+    window.addEventListener("pointerdown", actividad)
+    window.addEventListener("keydown", actividad)
+    window.addEventListener("scroll", actividad, true)
+    window.addEventListener("blur", detener)
+    document.addEventListener("visibilitychange", detener)
+    const timer = window.setInterval(tick, 1000)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener("pointerdown", actividad)
+      window.removeEventListener("keydown", actividad)
+      window.removeEventListener("scroll", actividad, true)
+      window.removeEventListener("blur", detener)
+      document.removeEventListener("visibilitychange", detener)
+    }
+  }, [revisionDisponible, executionInputs])
+
   const saveLock = useRef(false)
   const saveRequestId = useRef<string | null>(null)
   const [conciliacionGuardadaId, setConciliacionGuardadaId] = useState<string | null>(null)
@@ -222,6 +270,14 @@ function NuevaConciliacionSession() {
     if (!plantilla || !archivoCmp || !archivoCont || !currentInputs || runLock.current || saveLock.current || plantilla.contraparte_id!==contraparteId) return
     const inputs=currentInputs
     runLock.current=true
+    const inicioProceso = performance.now()
+    setTiempoProcesoMs(null)
+    setRevisionActivaMs(0)
+    setManualMin("")
+    setConciliaMin("")
+    setValorHora("")
+    setFrecuenciaMensual("")
+    setIndicadoresIniciales(null)
     setExecutionInputs(null)
     setEtapa("leyendo_compania")
     setError(null)
@@ -256,6 +312,8 @@ function NuevaConciliacionSession() {
       setExecutionInputs(inputs)
       setEtapa("listo")
       setResultado(r)
+      setIndicadoresIniciales(resumirPropuestas(r.movimientos))
+      setTiempoProcesoMs(performance.now() - inicioProceso)
       setTab("papel")
     } catch (e) {
       setEtapa("error")
@@ -708,6 +766,35 @@ function NuevaConciliacionSession() {
 
       {resultado && papel && (
         <section className="space-y-4">
+          <section className="card space-y-3" aria-label="Productividad de conciliación">
+            <h3 className="font-semibold text-sm">Productividad de conciliación</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          {indicadoresIniciales && <div className="border border-ink-200 rounded-md p-3 text-sm" data-testid="d007-proposals">Movimientos procesados: {indicadoresIniciales.total} · Propuestas sin diferencia: {indicadoresIniciales.exactos} · Otros estados para revisar: {indicadoresIniciales.revision}. Propuestas iniciales del motor, no validadas.</div>}
+          <div className="border border-ink-200 rounded-md p-3 text-sm" data-testid="d007-human-decisions">
+            <span className="font-medium">Decisiones de revisión actuales: </span>
+            {sugerenciasAceptadas.size} agrupaciones aceptadas · {sugerenciasRechazadas.size} rechazadas · {pendientes.filter(m => Boolean(clasificacion[m.id_unico])).length} pendientes clasificados.
+            <span className="block text-xs">Conteos actuales, no cantidad de clics ni tiempo de trabajo.</span>
+          </div>
+          <div className="border border-ink-200 rounded-md p-3 text-sm" data-testid="d007-review-time">Revisión activa estimada: {(revisionActivaMs / 60000).toFixed(1)} min. Ventana de actividad de 60 s; excluye pestaña oculta y pérdida de foco. No mide trabajo fuera de Concilia.</div>
+          {tiempoProcesoMs !== null && <div className="border border-ink-200 rounded-md p-3 text-sm" data-testid="d007-processing-time"><span className="font-medium">Procesamiento técnico: </span>{(tiempoProcesoMs / 1000).toFixed(2)} s <span className="text-xs">(lectura, normalización y motor; no incluye revisión humana)</span></div>}
+            </div>
+          <details className="card text-sm">
+            <summary className="font-medium cursor-pointer">Simular valor de productividad</summary>
+            <p className="text-xs mt-2">Ingresá tiempos activos comparables del proceso completo. Los datos son locales y no se guardan.</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
+              <label>Tiempo manual (min)<input className="input w-full" type="number" min="0" step="any" value={manualMin} onChange={e=>setManualMin(e.target.value)} /></label>
+              <label>Tiempo con Concilia (min)<input className="input w-full" type="number" min="0" step="any" value={conciliaMin} onChange={e=>setConciliaMin(e.target.value)} /></label>
+              <label>Valor hora (USD)<input className="input w-full" type="number" min="0" step="any" value={valorHora} onChange={e=>setValorHora(e.target.value)} /></label>
+              <label>Conciliaciones mensuales comparables<input className="input w-full" type="number" min="0" step="1" value={frecuenciaMensual} onChange={e=>setFrecuenciaMensual(e.target.value)} /></label>
+            </div>
+            {horasLiberadas !== null && <div className="mt-3 space-y-1">
+              <p>Variación de capacidad por conciliación: {horasLiberadas.toFixed(2)} h</p>
+              <p>Reducción de tiempo: {(horasLiberadas * 60 / Number(manualMin) * 100).toFixed(1)}%</p>
+              {proyeccionValida && <p>Valor estimado de capacidad: USD {(horasLiberadas * Number(valorHora) * Number(frecuenciaMensual)).toFixed(2)}/mes · USD {(horasLiberadas * Number(valorHora) * Number(frecuenciaMensual) * 12).toFixed(2)}/año</p>}
+            </div>}
+            <p className="text-xs mt-2">Simulación, no ahorro financiero demostrado. Valores negativos indican mayor esfuerzo.</p>
+          </details>
+          </section>
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-ink-200 pb-3">
             <div className="flex items-center gap-2">
               <PasoNum num="4" />

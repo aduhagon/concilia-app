@@ -766,13 +766,18 @@ function NuevaConciliacionSession() {
 
       {resultado && papel && (
         <section className="space-y-4">
-          {indicadoresIniciales && <div className="card text-sm" data-testid="d007-proposals">Movimientos procesados: {indicadoresIniciales.total} · Propuestas sin diferencia: {indicadoresIniciales.exactos} · Otros estados para revisar: {indicadoresIniciales.revision}. Propuestas iniciales del motor, no validadas.</div>}
-          <div className="card text-sm" data-testid="d007-human-decisions">
+          <section className="card space-y-3" aria-label="Productividad de conciliación">
+            <h3 className="font-semibold text-sm">Productividad de conciliación</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          {indicadoresIniciales && <div className="border border-ink-200 rounded-md p-3 text-sm" data-testid="d007-proposals">Movimientos procesados: {indicadoresIniciales.total} · Propuestas sin diferencia: {indicadoresIniciales.exactos} · Otros estados para revisar: {indicadoresIniciales.revision}. Propuestas iniciales del motor, no validadas.</div>}
+          <div className="border border-ink-200 rounded-md p-3 text-sm" data-testid="d007-human-decisions">
             <span className="font-medium">Decisiones de revisión actuales: </span>
             {sugerenciasAceptadas.size} agrupaciones aceptadas · {sugerenciasRechazadas.size} rechazadas · {pendientes.filter(m => Boolean(clasificacion[m.id_unico])).length} pendientes clasificados.
             <span className="block text-xs">Conteos actuales, no cantidad de clics ni tiempo de trabajo.</span>
           </div>
-          <div className="card text-sm" data-testid="d007-review-time">Revisión activa estimada: {(revisionActivaMs / 60000).toFixed(1)} min. Ventana de actividad de 60 s; excluye pestaña oculta y pérdida de foco. No mide trabajo fuera de Concilia.</div>
+          <div className="border border-ink-200 rounded-md p-3 text-sm" data-testid="d007-review-time">Revisión activa estimada: {(revisionActivaMs / 60000).toFixed(1)} min. Ventana de actividad de 60 s; excluye pestaña oculta y pérdida de foco. No mide trabajo fuera de Concilia.</div>
+          {tiempoProcesoMs !== null && <div className="border border-ink-200 rounded-md p-3 text-sm" data-testid="d007-processing-time"><span className="font-medium">Procesamiento técnico: </span>{(tiempoProcesoMs / 1000).toFixed(2)} s <span className="text-xs">(lectura, normalización y motor; no incluye revisión humana)</span></div>}
+            </div>
           <details className="card text-sm">
             <summary className="font-medium cursor-pointer">Simular valor de productividad</summary>
             <p className="text-xs mt-2">Ingresá tiempos activos comparables del proceso completo. Los datos son locales y no se guardan.</p>
@@ -789,7 +794,7 @@ function NuevaConciliacionSession() {
             </div>}
             <p className="text-xs mt-2">Simulación, no ahorro financiero demostrado. Valores negativos indican mayor esfuerzo.</p>
           </details>
-          {tiempoProcesoMs !== null && <div className="card text-sm" data-testid="d007-processing-time"><span className="font-medium">Procesamiento técnico: </span>{(tiempoProcesoMs / 1000).toFixed(2)} s <span className="text-xs">(lectura, normalización y motor; no incluye revisión humana)</span></div>}
+          </section>
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-ink-200 pb-3">
             <div className="flex items-center gap-2">
               <PasoNum num="4" />

@@ -1,0 +1,86 @@
+name: D008 isolated learning regression
+on:
+  push:
+    branches: [draft/concilia-d008-learning]
+    paths: ['src/**', 'tests/d008/**', 'tests/d002/browser-smoke.mjs', '.github/workflows/d008-learning.yml']
+permissions:
+  contents: read
+jobs:
+  application:
+    if: github.ref == 'refs/heads/draft/concilia-d008-learning'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: d002
+          POSTGRES_PASSWORD: synthetic-only
+          POSTGRES_DB: d002_schema_integration
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U d002 -d d002_schema_integration" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: d002
+      PGPASSWORD: synthetic-only
+      PGDATABASE: d002_schema_integration
+      NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: synthetic-browser-anon
+      SUPABASE_SERVICE_ROLE_KEY: synthetic-browser-service
+      NEXT_TELEMETRY_DISABLED: "1"
+      D007_PRODUCTIVITY: "1"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Seed disposable browser database
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f tests/d002/browser-seed.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/d008/posterioridad-candidate.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/d005/notification-fixture.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/d005/invitation-fixture.sql
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Production build and Next.js type generation
+        run: npm run build
+      - name: Typecheck
+        run: npx --no-install tsc --noEmit
+      - name: Audit locked production dependencies
+        run: npm audit --omit=dev --audit-level=high
+      - name: Inventory static analysis findings
+        run: |
+          set +e
+          npm run lint
+          rc=$?
+          set -e
+          if [ "$rc" -eq 2 ]; then echo 'Lint configuration failure'; exit 2; fi
+          if [ "$rc" -ne 0 ]; then echo "::warning::Existing lint findings require review before release"; fi
+      - name: Existing unit regression
+        run: npm test
+      - name: Exercise Chromium and real SQL candidates through isolated HTTP fixture
+        run: node tests/d002/browser-smoke.mjs
+  learning:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: d002
+          POSTGRES_PASSWORD: synthetic-only
+          POSTGRES_DB: d002_schema_integration
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U d002 -d d002_schema_integration" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGUSER: d002
+      PGPASSWORD: synthetic-only
+      PGDATABASE: d002_schema_integration
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: psql -X -v ON_ERROR_STOP=1 -f tests/d008/learning-fixture.sql

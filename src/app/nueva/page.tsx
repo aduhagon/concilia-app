@@ -10,6 +10,7 @@ import { useUser } from "@/lib/user-context"
 import { leerExcel, normalizarCompania, normalizarContraparte, exportarResultadoExcel, obtenerInfoArchivo } from "@/lib/excel-parser"
 import { conciliar, aceptarAgrupacion, type ResultadoConciliacionConLog } from "@/lib/motor-conciliacion"
 import { armarPapelConciliacion } from "@/lib/papel-conciliacion"
+import { clasificacionNuevaValida } from "@/lib/clasificacion-pendientes"
 import type {
   PlantillaProveedor, ResultadoConciliacion,
   SaldosBilaterales, AjusteManual, ClasificacionPendientes, PapelConciliacion,
@@ -24,6 +25,7 @@ import DecisionesMotorView from "@/components/DecisionesMotorView"
 import EditorSaldos from "@/components/EditorSaldos"
 import EditorAjustes from "@/components/EditorAjustes"
 import ClasificadorPendientes from "@/components/ClasificadorPendientes"
+import AprendizajePanel from "@/components/AprendizajePanel"
 import PapelConciliacionView from "@/components/PapelConciliacionView"
 import { useShortcuts } from "@/lib/use-shortcuts"
 import { useToast } from "@/components/Toast"
@@ -83,6 +85,9 @@ function NuevaConciliacionSession() {
   const [archivoCmp, setArchivoCmp] = useState<File | null>(null)
   const [archivoCont, setArchivoCont] = useState<File | null>(null)
   const [indicadoresIniciales, setIndicadoresIniciales] = useState<{ total: number; exactos: number; revision: number } | null>(null)
+  const [ejecucionAprendizaje,setEjecucionAprendizaje]=useState<string|null>(null)
+  const latestLearningRun=useRef<string|null>(null)
+  const [rechazadosAprendizaje,setRechazadosAprendizaje]=useState<Set<string>>(new Set())
   const [tiempoProcesoMs, setTiempoProcesoMs] = useState<number | null>(null)
   const [resultadoBruto, setResultado] = useState<ResultadoConciliacionConLog | null>(null)
   const [executionInputs, setExecutionInputs] = useState<ExecutionInputs | null>(null)
@@ -272,6 +277,9 @@ function NuevaConciliacionSession() {
     runLock.current=true
     const inicioProceso = performance.now()
     setTiempoProcesoMs(null)
+    latestLearningRun.current=null
+    setEjecucionAprendizaje(null)
+    setRechazadosAprendizaje(new Set())
     setRevisionActivaMs(0)
     setManualMin("")
     setConciliaMin("")
@@ -310,6 +318,9 @@ function NuevaConciliacionSession() {
       if(!sameExecutionInputs(inputs,latestInputs.current)) throw new Error("Los datos de origen cambiaron. Volvé a ejecutar la conciliación.")
       executionCounts.current={company:cmpRaw.filas.length,counterparty:contRaw.filas.length}
       setExecutionInputs(inputs)
+      const learningRun=crypto.randomUUID()
+      latestLearningRun.current=learningRun
+      setEjecucionAprendizaje(learningRun)
       setEtapa("listo")
       setResultado(r)
       setIndicadoresIniciales(resumirPropuestas(r.movimientos))
@@ -352,6 +363,8 @@ function NuevaConciliacionSession() {
         if (ids.has(m.id_unico)) throw new Error("El resultado contiene identificadores de movimiento repetidos.")
         ids.set(m.id_unico, crypto.randomUUID())
       }
+      if (resultado.movimientos.some(m=>m.estado==="pendiente" && clasificacion[m.id_unico] && !clasificacionNuevaValida(m.origen,clasificacion[m.id_unico])))
+        throw new Error("Revisá las clasificaciones incompatibles antes de guardar.")
       const movimientos = resultado.movimientos.map(m => ({
         id: ids.get(m.id_unico),
         archivo_fuente_id: m.origen === "compania" ? sourceIds.compania : sourceIds.contraparte,
@@ -468,6 +481,7 @@ function NuevaConciliacionSession() {
 
     const buf = exportarResultadoExcel(resultado, {
       papel,
+      clasificacion,
       contraparte: cont?.nombre ?? "",
       periodoLabel,
       firmadoPor,
@@ -506,7 +520,7 @@ function NuevaConciliacionSession() {
   )
 
   const pendientes = resultado?.movimientos.filter((m) => m.estado === "pendiente") ?? []
-  const sinClasif = pendientes.filter((m) => !clasificacion[m.id_unico]).length
+  const sinClasif = pendientes.filter((m) => !clasificacionNuevaValida(m.origen,clasificacion[m.id_unico])).length
   const excepciones = resultado && papel ? resumirExcepciones(resultado,papel,clasificacion,sugerenciasAceptadas,sugerenciasRechazadas) : null
   const contraparteName = contrapartes.find((c) => c.id === contraparteId)?.nombre
 
@@ -772,7 +786,7 @@ function NuevaConciliacionSession() {
           {indicadoresIniciales && <div className="border border-ink-200 rounded-md p-3 text-sm" data-testid="d007-proposals">Movimientos procesados: {indicadoresIniciales.total} · Propuestas sin diferencia: {indicadoresIniciales.exactos} · Otros estados para revisar: {indicadoresIniciales.revision}. Propuestas iniciales del motor, no validadas.</div>}
           <div className="border border-ink-200 rounded-md p-3 text-sm" data-testid="d007-human-decisions">
             <span className="font-medium">Decisiones de revisión actuales: </span>
-            {sugerenciasAceptadas.size} agrupaciones aceptadas · {sugerenciasRechazadas.size} rechazadas · {pendientes.filter(m => Boolean(clasificacion[m.id_unico])).length} pendientes clasificados.
+            {sugerenciasAceptadas.size} agrupaciones aceptadas · {sugerenciasRechazadas.size} rechazadas · {pendientes.filter(m => clasificacionNuevaValida(m.origen,clasificacion[m.id_unico])).length} pendientes clasificados.
             <span className="block text-xs">Conteos actuales, no cantidad de clics ni tiempo de trabajo.</span>
           </div>
           <div className="border border-ink-200 rounded-md p-3 text-sm" data-testid="d007-review-time">Revisión activa estimada: {(revisionActivaMs / 60000).toFixed(1)} min. Ventana de actividad de 60 s; excluye pestaña oculta y pérdida de foco. No mide trabajo fuera de Concilia.</div>
@@ -915,11 +929,22 @@ function NuevaConciliacionSession() {
           )}
 
           {tab === "clasificacion" && (
-            <ClasificadorPendientes
-              pendientes={pendientes}
-              clasificacion={clasificacion}
-              onChange={setClasificacion}
-            />
+            <>
+              {ejecucionAprendizaje&&<AprendizajePanel key={ejecucionAprendizaje}
+                ejecucion={ejecucionAprendizaje} rechazados={rechazadosAprendizaje}
+                onReject={id=>{
+                  if(saveLock.current||runLock.current||latestLearningRun.current!==ejecucionAprendizaje||!sameExecutionInputs(executionInputs,latestInputs.current))return false
+                  setRechazadosAprendizaje(prev=>new Set([...prev,id]));return true
+                }}
+                cuenta={cuentaProveedorId} contraparte={contraparteId} periodo={periodoLabel}
+                pendientes={pendientes} clasificacion={clasificacion} disabled={guardando||procesando}
+                onAccept={(id,causa)=>{
+                  if(saveLock.current||runLock.current||latestLearningRun.current!==ejecucionAprendizaje||!sameExecutionInputs(executionInputs,latestInputs.current)||clasificacion[id]||!resultado.movimientos.some(m=>m.id_unico===id&&m.estado==="pendiente"&&clasificacionNuevaValida(m.origen,causa)))return false
+                  setClasificacion(prev=>prev[id]?prev:({...prev,[id]:causa}))
+                  return true
+                }} />}
+              <ClasificadorPendientes pendientes={pendientes} clasificacion={clasificacion} onChange={setClasificacion} />
+            </>
           )}
 
           {tab === "ajustes" && (

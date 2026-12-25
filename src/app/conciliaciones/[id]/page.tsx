@@ -11,6 +11,7 @@ import Link from "next/link"
 import { supabase } from "@/lib/supabase-client"
 import type { AjusteManual, MovimientoResultado, StatusPendiente } from "@/types"
 import { STATUS_LABELS } from "@/types"
+import { categoriaGuardada, claveCategoriaGuardada } from "@/lib/clasificacion-pendientes"
 import { ArrowLeft, CheckCircle2, AlertCircle, FileSpreadsheet, Calendar, User, Lock, Unlock, ChevronDown, History, Printer, Shield, KeyRound, ArrowRight } from "lucide-react"
 import { useToast } from "@/components/Toast"
 
@@ -587,6 +588,10 @@ export default function DetalleConciliacionPage() {
         texto("Evidencia de saldos o movimientos incompleta.", margin, y, 8, true, naranja)
         y += 5
       }
+      if (control.legados) {
+        texto("Posterioridad histórica: códigos originales conservados, sin reclasificación.", margin, y, 7, true, naranja)
+        y += 5
+      }
       texto("Resumen: detalle limitado a 20 comprobantes por categoría.", margin, y, 7, false, gris)
       y += 5
 
@@ -600,7 +605,7 @@ export default function DetalleConciliacionPage() {
 
         const gruposPDF: Record<string, typeof pendientes> = {}
         for (const m of pendientes) {
-          const k = m.estado_conciliacion || "pendiente"
+          const k = claveCategoriaGuardada(m.origen,m.estado_conciliacion || "pendiente")
           if (!gruposPDF[k]) gruposPDF[k] = []
           gruposPDF[k].push(m)
         }
@@ -619,13 +624,13 @@ export default function DetalleConciliacionPage() {
           if (y > 260) { doc.addPage(); y = 20 }
 
           doc.setFillColor(245, 244, 240)
-          doc.rect(margin, y - 3, W - margin * 2, 7, "F")
-          texto(status.toUpperCase().replace(/_/g, " "), margin + 2, y + 1, 7, true, gris)
+          doc.rect(margin, y - 3, W - margin * 2, 11, "F")
+          texto(etiquetaGuardada(status).toUpperCase(), margin + 2, y + 1, 7, true, gris)
           texto(
             `${items.length} comp. | USD ${totalUsd.toLocaleString("es-AR", { minimumFractionDigits: 2 })} | ARS ${totalArs.toLocaleString("es-AR", { minimumFractionDigits: 2 })}`,
-            colDerecha, y + 1, 6.5, false, gris, "right"
+            colDerecha, y + 5, 6.5, false, gris, "right"
           )
-          y += 9
+          y += 13
 
           doc.setFontSize(6)
           doc.setTextColor(...grisClarito)
@@ -736,6 +741,7 @@ export default function DetalleConciliacionPage() {
         <div className="font-semibold">{proxima}</div>
         <p className="text-xs text-ink-600">El control monetario es informativo. La autorización del servidor y la revisión independiente siguen siendo obligatorias.</p>
         {!control.completo && <p className="text-xs text-warn">Evidencia de saldos o movimientos incompleta: no se puede afirmar que la diferencia esté explicada.</p>}
+        {control.legados > 0 && <p className="text-xs text-warn">{control.legados} movimiento(s) con posterioridad bajo el criterio anterior. Se preservan los códigos y montos originales; requieren revisión explícita, no se usan como votos de aprendizaje.</p>}
       </section>
       {/* ── NUEVO: Banner de diferencia con CTA ── */}
       {!ok && (
@@ -810,7 +816,7 @@ export default function DetalleConciliacionPage() {
             <details key={status} className="border border-ink-200 rounded-md mb-2">
               <summary className="px-3 py-2 cursor-pointer hover:bg-ink-50 flex items-center justify-between text-sm">
                 <div className="flex-1">
-                  <div className="font-medium">{STATUS_LABELS[status as StatusPendiente] ?? status}</div>
+                  <div className="font-medium">{etiquetaGuardada(status)}</div>
                   <div className="text-2xs text-ink-500">{items.length} comprobantes</div>
                 </div>
                 <div className="text-right text-xs">
@@ -1361,10 +1367,15 @@ function FilaSaldo({ label, usd, ars, dif }: { label: string; usd: number | null
   )
 }
 
+function etiquetaGuardada(clave: string): string {
+  const {causa,legada} = categoriaGuardada(clave)
+  return (STATUS_LABELS[causa as StatusPendiente] ?? causa.replace(/_/g," ")) + (legada ? " (criterio anterior)" : "")
+}
+
 function agruparPorStatus(movs: MovGuardado[]): Record<string, MovGuardado[]> {
   const r: Record<string, MovGuardado[]> = {}
   for (const m of movs) {
-    const k = m.estado_conciliacion || "pendiente"
+    const k = claveCategoriaGuardada(m.origen,m.estado_conciliacion || "pendiente")
     if (!r[k]) r[k] = []
     r[k].push(m)
   }

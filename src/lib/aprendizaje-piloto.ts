@@ -1,4 +1,5 @@
 import {causaCompatible,clavePatron,sugerirCausa,type Patron,type Voto} from "./aprendizaje.ts"
+import {posterioridadLegada} from "./clasificacion-pendientes.ts"
 
 const CAUSAS=["posterior_msu","no_contraparte","posterior_contraparte","pendiente_msu","arrastre","sin_clasificar"]
 export type CasoPiloto=Patron & {
@@ -38,6 +39,7 @@ export function evaluarHistorico(input:unknown){
   unicos.set(k,r)
  }
  const fuentes=[...unicos.values()].filter(r=>r.firmaVigente&&r.aprobacionIndependiente)
+ const excluidosLegados=fuentes.filter(r=>posterioridadLegada(r.origen,r.causa)).length
  const porAmbito=new Map<string,CasoPiloto[]>()
  for(const r of fuentes){const k=scope(r),xs=porAmbito.get(k)??[];xs.push(r);porAmbito.set(k,xs)}
  let objetivos=0,sugerencias=0,aciertos=0,abstenciones=0,excesoLimite=0
@@ -59,7 +61,7 @@ export function evaluarHistorico(input:unknown){
   if(s.causa===t.causa)aciertos++
  }
  const precision=sugerencias?aciertos/sugerencias:null
- return {entrada:input.length,casosUnicos:unicos.size,fuentesElegibles:fuentes.length,objetivos,sugerencias,aciertos,
+ return {entrada:input.length,casosUnicos:unicos.size,fuentesElegibles:fuentes.length-excluidosLegados,excluidosLegados,objetivos,sugerencias,aciertos,
   falsosPositivos:sugerencias-aciertos,abstenciones,excesoLimite,gruposPrediccion:gruposPrediccion.size,
   precision,cobertura:objetivos?sugerencias/objetivos:null,tasaErrorSugerencias:sugerencias?(sugerencias-aciertos)/sugerencias:null,
   muestraSuficiente:sugerencias>=30,puertaPrecision:sugerencias>=30&&precision!==null&&precision>=0.95}

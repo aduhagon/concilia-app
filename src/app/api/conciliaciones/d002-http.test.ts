@@ -77,6 +77,15 @@ describe("D002 actual SDK transport and route authorization",()=>{
     expect(rpc()[0]).toMatchObject({path:"/rest/v1/rpc/d002_guardar_conciliacion",authorization:"Bearer "+service,apikey:service,body:{p_actor:actor,p_id:reconciliation}})
     expect(rpc()[0].body.actor).toBeUndefined()
   })
+  it.each([["compania","posterior_msu"],["contraparte","posterior_contraparte"],["compania","pendiente_msu"],["contraparte","no_contraparte"]])("blocks invalid new pairing %s / %s before RPC",async(origen,estado_conciliacion)=>{
+    expect((await save(req("guardar",{...saveBody,movimientos:[{origen,estado_conciliacion}]}))).status).toBe(422)
+    expect(rpc()).toHaveLength(0)
+  })
+  it("passes both corrected origin/cause pairs to the verified save RPC",async()=>{
+    const movimientos=[{origen:"compania",estado_conciliacion:"posterior_contraparte"},{origen:"contraparte",estado_conciliacion:"posterior_msu"}]
+    expect((await save(req("guardar",{...saveBody,movimientos}))).status).toBe(201)
+    expect(rpc()[0].body.p_movimientos).toEqual(movimientos)
+  })
   it.each([["42501",403],["23505",409]])("does not acknowledge DB rejection %s",async(code,status)=>{
     rpcError=String(code)
     const res=await save(req("guardar",saveBody))

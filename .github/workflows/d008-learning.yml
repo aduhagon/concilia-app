@@ -38,6 +38,7 @@ jobs:
       - name: Seed disposable browser database
         run: |
           psql -X -v ON_ERROR_STOP=1 -f tests/d002/browser-seed.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/d008/posterioridad-candidate.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/d005/notification-fixture.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/d005/invitation-fixture.sql
       - name: Install locked dependencies

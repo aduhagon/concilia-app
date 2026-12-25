@@ -7,6 +7,7 @@ import type {
   ComposicionDiferencia,
   PapelConciliacion,
 } from "@/types"
+import {clasificacionNuevaValida} from "./clasificacion-pendientes"
 
 /**
  * Arma el papel de conciliación completo combinando:
@@ -49,12 +50,10 @@ export function armarPapelConciliacion(
 
   for (const m of pendientes) {
     const status = clasificacion[m.id_unico]
-    if (m.estado === "tipo_no_clasificado") cat.sin_clasificar.push(m)
-    else if (m.origen === "compania" && status === "posterior_msu") cat.posterior_msu.push(m)
-    else if (m.origen === "compania" && (status === "no_contraparte" || status === "arrastre")) cat.no_contraparte.push(m)
-    else if (m.origen === "contraparte" && status === "posterior_contraparte") cat.posterior_contraparte.push(m)
-    else if (m.origen === "contraparte" && (status === "pendiente_msu" || status === "arrastre")) cat.pendiente_msu.push(m)
-    else cat.sin_clasificar.push(m)
+    if (m.estado !== "pendiente" || !clasificacionNuevaValida(m.origen,status)) cat.sin_clasificar.push(m)
+    else if (status === "arrastre") cat[m.origen === "compania" ? "no_contraparte" : "pendiente_msu"].push(m)
+    else if (status === "sin_clasificar") cat.sin_clasificar.push(m)
+    else cat[status].push(m)
   }
 
   const idsAjustes = new Map<string, number>()

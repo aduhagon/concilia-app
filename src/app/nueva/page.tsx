@@ -10,6 +10,7 @@ import { useUser } from "@/lib/user-context"
 import { leerExcel, normalizarCompania, normalizarContraparte, exportarResultadoExcel, obtenerInfoArchivo } from "@/lib/excel-parser"
 import { conciliar, aceptarAgrupacion, type ResultadoConciliacionConLog } from "@/lib/motor-conciliacion"
 import { armarPapelConciliacion } from "@/lib/papel-conciliacion"
+import { clasificacionNuevaValida } from "@/lib/clasificacion-pendientes"
 import type {
   PlantillaProveedor, ResultadoConciliacion,
   SaldosBilaterales, AjusteManual, ClasificacionPendientes, PapelConciliacion,
@@ -362,6 +363,8 @@ function NuevaConciliacionSession() {
         if (ids.has(m.id_unico)) throw new Error("El resultado contiene identificadores de movimiento repetidos.")
         ids.set(m.id_unico, crypto.randomUUID())
       }
+      if (resultado.movimientos.some(m=>m.estado==="pendiente" && clasificacion[m.id_unico] && !clasificacionNuevaValida(m.origen,clasificacion[m.id_unico])))
+        throw new Error("Revisá las clasificaciones incompatibles antes de guardar.")
       const movimientos = resultado.movimientos.map(m => ({
         id: ids.get(m.id_unico),
         archivo_fuente_id: m.origen === "compania" ? sourceIds.compania : sourceIds.contraparte,
@@ -478,6 +481,7 @@ function NuevaConciliacionSession() {
 
     const buf = exportarResultadoExcel(resultado, {
       papel,
+      clasificacion,
       contraparte: cont?.nombre ?? "",
       periodoLabel,
       firmadoPor,
@@ -516,7 +520,7 @@ function NuevaConciliacionSession() {
   )
 
   const pendientes = resultado?.movimientos.filter((m) => m.estado === "pendiente") ?? []
-  const sinClasif = pendientes.filter((m) => !clasificacion[m.id_unico]).length
+  const sinClasif = pendientes.filter((m) => !clasificacionNuevaValida(m.origen,clasificacion[m.id_unico])).length
   const excepciones = resultado && papel ? resumirExcepciones(resultado,papel,clasificacion,sugerenciasAceptadas,sugerenciasRechazadas) : null
   const contraparteName = contrapartes.find((c) => c.id === contraparteId)?.nombre
 
@@ -782,7 +786,7 @@ function NuevaConciliacionSession() {
           {indicadoresIniciales && <div className="border border-ink-200 rounded-md p-3 text-sm" data-testid="d007-proposals">Movimientos procesados: {indicadoresIniciales.total} · Propuestas sin diferencia: {indicadoresIniciales.exactos} · Otros estados para revisar: {indicadoresIniciales.revision}. Propuestas iniciales del motor, no validadas.</div>}
           <div className="border border-ink-200 rounded-md p-3 text-sm" data-testid="d007-human-decisions">
             <span className="font-medium">Decisiones de revisión actuales: </span>
-            {sugerenciasAceptadas.size} agrupaciones aceptadas · {sugerenciasRechazadas.size} rechazadas · {pendientes.filter(m => Boolean(clasificacion[m.id_unico])).length} pendientes clasificados.
+            {sugerenciasAceptadas.size} agrupaciones aceptadas · {sugerenciasRechazadas.size} rechazadas · {pendientes.filter(m => clasificacionNuevaValida(m.origen,clasificacion[m.id_unico])).length} pendientes clasificados.
             <span className="block text-xs">Conteos actuales, no cantidad de clics ni tiempo de trabajo.</span>
           </div>
           <div className="border border-ink-200 rounded-md p-3 text-sm" data-testid="d007-review-time">Revisión activa estimada: {(revisionActivaMs / 60000).toFixed(1)} min. Ventana de actividad de 60 s; excluye pestaña oculta y pérdida de foco. No mide trabajo fuera de Concilia.</div>
@@ -935,7 +939,7 @@ function NuevaConciliacionSession() {
                 cuenta={cuentaProveedorId} contraparte={contraparteId} periodo={periodoLabel}
                 pendientes={pendientes} clasificacion={clasificacion} disabled={guardando||procesando}
                 onAccept={(id,causa)=>{
-                  if(saveLock.current||runLock.current||latestLearningRun.current!==ejecucionAprendizaje||!sameExecutionInputs(executionInputs,latestInputs.current)||clasificacion[id]||!resultado.movimientos.some(m=>m.id_unico===id&&m.estado==="pendiente"))return false
+                  if(saveLock.current||runLock.current||latestLearningRun.current!==ejecucionAprendizaje||!sameExecutionInputs(executionInputs,latestInputs.current)||clasificacion[id]||!resultado.movimientos.some(m=>m.id_unico===id&&m.estado==="pendiente"&&clasificacionNuevaValida(m.origen,causa)))return false
                   setClasificacion(prev=>prev[id]?prev:({...prev,[id]:causa}))
                   return true
                 }} />}

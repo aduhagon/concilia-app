@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { createClient } from "@supabase/supabase-js"
+import { movimientoGuardable } from "@/lib/clasificacion-pendientes"
 
 export const dynamic = "force-dynamic"
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -21,6 +22,8 @@ export async function POST(req: NextRequest) {
         !body.header || typeof body.header !== "object" || Array.isArray(body.header) ||
         ![body.archivos,body.movimientos,body.agrupaciones,body.decisiones].every(Array.isArray))
       return NextResponse.json({error:"Solicitud inválida"},{status:400})
+    if (!body.movimientos.every(movimientoGuardable))
+      return NextResponse.json({error:"Clasificación u origen de movimiento incompatible"},{status:422})
     // Actor comes from verified session, never from browser payload.
     const db = createClient(url,service,options)
     const result = await db.rpc("d002_guardar_conciliacion",{

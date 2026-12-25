@@ -3,7 +3,7 @@ import {evaluarHistorico,type CasoPiloto} from "./aprendizaje-piloto"
 import {diagnosticarMemoria,type Voto} from "./aprendizaje"
 const r=(mes:number,overrides:Partial<CasoPiloto>={}):CasoPiloto=>({
  organizacion:"g",cuenta:"a",contraparte:"cp",caso:"case"+mes,periodo:2026*12+mes,origen:"compania",
- tipo_original:"FAC",tipo_normalizado:"factura",moneda:"ARS",signo_ars:1,signo_usd:0,causa:"posterior_msu",
+ tipo_original:"FAC",tipo_normalizado:"factura",moneda:"ARS",signo_ars:1,signo_usd:0,causa:"posterior_contraparte",
  corteDecision:`2026-${String(mes).padStart(2,"0")}-10T00:00:00Z`,aprobadoEn:`2026-${String(mes).padStart(2,"0")}-20T00:00:00Z`,
  firmaVigente:true,aprobacionIndependiente:true,verdadIndependiente:false,...overrides
 })
@@ -32,6 +32,11 @@ describe("D008.1 offline chronological pilot",()=>{
   expect(()=>evaluarHistorico([...base,target,{...target,causa:"no_contraparte"}])).toThrow("contradictoria")
   expect(evaluarHistorico([...base,r(3,{caso:"different",causa:"arrastre"}),target])).toMatchObject({sugerencias:0})
  })
+ it("excludes incompatible historical truth and abstains on contaminated history",()=>{
+  const legacy=r(3,{caso:"legacy",causa:"posterior_msu"})
+  expect(evaluarHistorico([...base,legacy,target])).toMatchObject({fuentesElegibles:4,excluidosLegados:1,objetivos:1,sugerencias:0,abstenciones:1})
+  expect(evaluarHistorico([...base,{...target,causa:"posterior_msu"}])).toMatchObject({objetivos:0,excluidosLegados:1,precision:null})
+ })
  it("rejects over-wide scope and exposes unavailable results",()=>{
   const many=Array.from({length:5001},(_,i)=>r(1,{caso:"extra"+i,tipo_original:"t"+i}))
   expect(evaluarHistorico([...many,...base,target])).toMatchObject({objetivos:1,sugerencias:0,excesoLimite:1,cobertura:0})
@@ -47,7 +52,7 @@ describe("D008.1 offline chronological pilot",()=>{
 })
 describe("D008.1 memory maturity",()=>{
  it("distinguishes mature, insufficient and conflicting patterns",()=>{
-  const v=(periodo:number,tipo_original="FAC",causa="posterior_msu"):Voto=>({origen:"compania",tipo_original,tipo_normalizado:"factura",moneda:"ARS",signo_ars:1,signo_usd:0,periodo,causa})
+  const v=(periodo:number,tipo_original="FAC",causa="posterior_contraparte"):Voto=>({origen:"compania",tipo_original,tipo_normalizado:"factura",moneda:"ARS",signo_ars:1,signo_usd:0,periodo,causa})
   expect(diagnosticarMemoria([v(1),v(2),v(3),v(1,"A"),v(2,"B"),v(3,"B","no_contraparte")])).toMatchObject({periodos:3,patrones:3,maduros:1,insuficientes:1,conflictos:1})
  })
 })

@@ -107,7 +107,7 @@ const server=createServer(async(req,res)=>{
       const rpc=url.pathname.split("/").at(-1)
       if(rpc==="d008_registrar_feedback"){
         assert.equal(bearer,service);assert.equal(req.headers.apikey,service);assert.equal(body.p_actor,operator);assert.equal(body.p_contraparte,cp);assert.equal(body.p_anio,2026);assert.equal(body.p_mes,11)
-        assert.equal(body.p_causa,"posterior_msu");assert.ok(["aceptar","rechazar"].includes(body.p_decision));assert.equal(body.p_patron.moneda,"ARS")
+        assert.equal(body.p_causa,"posterior_contraparte");assert.ok(["aceptar","rechazar"].includes(body.p_decision));assert.equal(body.p_patron.moneda,"ARS")
         learningAttempts.push(body)
         if(learningFeedbackFailure)return response(res,503,{code:"XX000",message:"synthetic audit failure"})
         learningAudits.push(body);return response(res,200,body.p_evento)
@@ -115,7 +115,7 @@ const server=createServer(async(req,res)=>{
       if(rpc==="d008_votos_clasificacion"){
         assert.equal(bearer,service);assert.equal(req.headers.apikey,service);assert.equal(body.p_actor,operator);assert.equal(body.p_contraparte,cp);assert.equal(body.p_anio,2026);assert.equal(body.p_mes,11);learningRequests++
         if(learningMode==="error")return response(res,503,{code:"XX000",message:"synthetic unavailable"})
-        return response(res,200,learningMode==="empty"?[]:[1,2,3].map(m=>({origen:"compania",tipo_original:"FAC",tipo_normalizado:"factura",moneda:"ARS",signo_ars:1,signo_usd:0,periodo:202600+m,causa:"posterior_msu"})))
+        return response(res,200,learningMode==="empty"?[]:[1,2,3].map(m=>({origen:"compania",tipo_original:"FAC",tipo_normalizado:"factura",moneda:"ARS",signo_ars:1,signo_usd:0,periodo:202600+m,causa:"posterior_contraparte"})))
       }
       if(rpc==="d002_guardar_conciliacion"||rpc==="d002_transicion_conciliacion"){
         if(bearer!==service||req.headers.apikey!==service)return response(res,403,{code:"42501",message:"fixture denies non-service RPC"})
@@ -458,6 +458,9 @@ try {
     await waitText("Papel de conciliación")
     await click("Clasificar pendientes (3)")
     await waitText("Sugerencias de clasificación")
+    const causes = await js("[...document.querySelectorAll('select')].filter(e=>[...e.options].some(o=>o.value==='arrastre')).map(e=>[...e.options].map(o=>o.value))")
+    assert.equal(causes.filter(c=>c.includes("posterior_contraparte")&&c.includes("no_contraparte")&&!c.includes("posterior_msu")).length,2)
+    assert.equal(causes.filter(c=>c.includes("posterior_msu")&&c.includes("pendiente_msu")&&!c.includes("posterior_contraparte")).length,1)
     assert.equal(learningRequests,0,"memory must be consulted explicitly")
     await click("Consultar memoria aprobada")
     await waitText("Memoria no disponible")
@@ -472,14 +475,14 @@ try {
     await click("Aceptar causa")
     await waitText("No se confirmó la auditoría")
     assert.equal(await suggestions(),2,"failure must retain both suggestions")
-    assert.equal(await js("[...document.querySelectorAll('select')].filter(e=>e.value==='posterior_msu').length"),0,"failed audit must not apply cause")
+    assert.equal(await js("[...document.querySelectorAll('select')].filter(e=>e.value==='posterior_contraparte').length"),0,"failed audit must not apply cause")
     learningFeedbackFailure=false
     await click("Aceptar causa")
     await waitFor(async()=>await suggestions()===1,"accept removes one suggestion")
-    assert.equal(await js("[...document.querySelectorAll('select')].filter(e=>e.value==='posterior_msu').length"),1,"accepted cause reaches manual classification")
+    assert.equal(await js("[...document.querySelectorAll('select')].filter(e=>e.value==='posterior_contraparte').length"),1,"accepted cause reaches manual classification")
     await click("Rechazar")
     await waitFor(async()=>await suggestions()===0,"reject removes remaining suggestion")
-    assert.equal(await js("[...document.querySelectorAll('select')].filter(e=>e.value==='posterior_msu').length"),1,"rejection must not classify another movement")
+    assert.equal(await js("[...document.querySelectorAll('select')].filter(e=>e.value==='posterior_contraparte').length"),1,"rejection must not classify another movement")
     await waitFor(()=>learningAudits.length===2,"both feedback audit requests")
     assert.deepEqual(learningAudits.map(a=>a.p_decision).sort(),["aceptar","rechazar"])
     assert.equal(learningAttempts[0].p_evento,learningAttempts[1].p_evento,"retry uses same event ID")

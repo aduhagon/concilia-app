@@ -1,4 +1,5 @@
 import type { StatusPendiente } from "@/types"
+import { causaPorOrigen, posterioridadLegada } from "./clasificacion-pendientes.ts"
 
 export type Origen = "compania" | "contraparte"
 export type Causa = Exclude<StatusPendiente, "arrastre" | "sin_clasificar">
@@ -13,8 +14,7 @@ export type Patron = {
 export type Voto = Patron & { periodo: number; causa: string }
 export type Sugerencia = { causa: Causa; periodos: number; confianza: number; explicacion: string }
 export function causaCompatible(origen: string, causa: string): causa is Causa {
-  return origen === "compania" ? causa === "posterior_msu" || causa === "no_contraparte"
-    : origen === "contraparte" && (causa === "posterior_contraparte" || causa === "pendiente_msu")
+  return causaPorOrigen(origen, causa)
 }
 export function clavePatron(p: Patron): string | null {
   if (!["compania","contraparte"].includes(p.origen) || !["ARS","USD"].includes(p.moneda)
@@ -30,6 +30,8 @@ export function sugerirCausa(p: Patron, votos: readonly Voto[]): Sugerencia | nu
   const periodos = new Map<number, Set<string>>()
   for (const v of votos) {
     if (clavePatron(v) !== clave || !Number.isInteger(v.periodo)) continue
+    // Legacy evidence is ambiguous, never an independent vote for a new cause.
+    if (posterioridadLegada(v.origen, v.causa)) return null
     const causas = periodos.get(v.periodo) ?? new Set<string>()
     causas.add(v.causa)
     periodos.set(v.periodo, causas)

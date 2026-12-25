@@ -20,8 +20,8 @@ BEGIN
  OR coalesce(p_patron->'signo_usd' IN ('-1'::jsonb,'0'::jsonb,'1'::jsonb),false) IS FALSE
  OR (p_patron->'signo_ars'='0'::jsonb AND p_patron->'signo_usd'='0'::jsonb)
  OR p_causa IS NULL
- OR NOT ((p_patron->>'origen'='compania' AND p_causa IN ('posterior_msu','no_contraparte'))
- OR (p_patron->>'origen'='contraparte' AND p_causa IN ('posterior_contraparte','pendiente_msu'))) THEN
+ OR NOT ((p_patron->>'origen'='compania' AND p_causa IN ('posterior_contraparte','no_contraparte'))
+ OR (p_patron->>'origen'='contraparte' AND p_causa IN ('posterior_msu','pendiente_msu'))) THEN
   RAISE EXCEPTION 'Invalid feedback' USING ERRCODE='22023';
  END IF;
  -- Lock the authorized scope for the transaction; do not trust caller-supplied group.

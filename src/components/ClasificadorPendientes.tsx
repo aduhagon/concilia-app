@@ -3,6 +3,7 @@
 import { useState, useMemo, useRef, useEffect } from "react"
 import type { MovimientoResultado, ClasificacionPendientes, StatusPendiente } from "@/types"
 import { STATUS_LABELS } from "@/types"
+import { causaPorAtajo, clasificacionNuevaValida, opcionesPendiente } from "@/lib/clasificacion-pendientes"
 import { Search, CheckSquare, Square, HelpCircle, Filter, X, Tag, Zap, Calendar } from "lucide-react"
 import { useShortcuts } from "@/lib/use-shortcuts"
 import { formatNum, antiguedad } from "@/lib/format"
@@ -14,21 +15,6 @@ type Props = {
   clasificacion: ClasificacionPendientes
   onChange: (c: ClasificacionPendientes) => void
 }
-
-// Mapeo de teclas numéricas a status
-const ATAJOS_STATUS_CMP: Record<string, StatusPendiente> = {
-  "1": "posterior_msu",
-  "2": "no_contraparte",
-  "3": "arrastre",
-}
-const ATAJOS_STATUS_CONT: Record<string, StatusPendiente> = {
-  "1": "pendiente_msu",
-  "2": "posterior_contraparte",
-  "3": "arrastre",
-}
-
-const STATUS_COMPANIA: StatusPendiente[] = ["posterior_msu", "no_contraparte", "arrastre"]
-const STATUS_CONTRAPARTE: StatusPendiente[] = ["pendiente_msu", "posterior_contraparte", "arrastre"]
 
 export default function ClasificadorPendientes({ pendientes, clasificacion, onChange }: Props) {
   const [busqueda, setBusqueda] = useState("")
@@ -54,7 +40,7 @@ export default function ClasificadorPendientes({ pendientes, clasificacion, onCh
       )
     }
     if (filtroOrigen !== "todos") r = r.filter((m) => m.origen === filtroOrigen)
-    if (soloSinClasif) r = r.filter((m) => !clasificacion[m.id_unico])
+    if (soloSinClasif) r = r.filter((m) => !clasificacionNuevaValida(m.origen,clasificacion[m.id_unico]))
     return r
   }, [pendientes, busqueda, filtroOrigen, soloSinClasif, clasificacion])
 
@@ -92,16 +78,14 @@ export default function ClasificadorPendientes({ pendientes, clasificacion, onCh
     let n = 0
     if (target === "activo") {
       if (!movActivo) return
-      const validos = movActivo.origen === "compania" ? STATUS_COMPANIA : STATUS_CONTRAPARTE
-      if (!validos.includes(status)) return
+      if (!clasificacionNuevaValida(movActivo.origen,status)) return
       c[movActivo.id_unico] = status
       n = 1
     } else {
       for (const id of seleccionados) {
         const m = pendientes.find((x) => x.id_unico === id)
         if (!m) continue
-        const validos = m.origen === "compania" ? STATUS_COMPANIA : STATUS_CONTRAPARTE
-        if (!validos.includes(status)) continue
+        if (!clasificacionNuevaValida(m.origen,status)) continue
         c[id] = status
         n++
       }
@@ -141,8 +125,8 @@ export default function ClasificadorPendientes({ pendientes, clasificacion, onCh
       { key: " ", description: "Tildar / destildar movimiento activo", group: "Selección", handler: () => movActivo && toggle(movActivo.id_unico) },
       { key: "a", ctrl: true, description: "Tildar todos los visibles", group: "Selección", handler: toggleTodos },
       { key: "Escape", description: "Limpiar selección", group: "Selección", handler: () => setSeleccionados(new Set()) },
-      { key: "1", description: "Status 1 (Posterior MSU / Pendiente MSU)", group: "Clasificación", handler: () => aplicarAtajoStatus("1") },
-      { key: "2", description: "Status 2 (No contraparte / Posterior contraparte)", group: "Clasificación", handler: () => aplicarAtajoStatus("2") },
+      { key: "1", description: "Status 1 (Posterior contraparte / Pendiente MSU)", group: "Clasificación", handler: () => aplicarAtajoStatus("1") },
+      { key: "2", description: "Status 2 (No contraparte / Posterior MSU)", group: "Clasificación", handler: () => aplicarAtajoStatus("2") },
       { key: "3", description: "Status 3 (Arrastre)", group: "Clasificación", handler: () => aplicarAtajoStatus("3") },
       { key: "0", description: "Quitar status", group: "Clasificación", handler: () => limpiarStatus(seleccionados.size > 0 ? "seleccionados" : "activo") },
       { key: "f", description: "Buscar", group: "General", handler: () => buscadorRef.current?.focus() },
@@ -161,19 +145,17 @@ export default function ClasificadorPendientes({ pendientes, clasificacion, onCh
         if (!m) continue
         if (m.origen === "compania") cmp++; else cont++
       }
-      const mapa = cmp >= cont ? ATAJOS_STATUS_CMP : ATAJOS_STATUS_CONT
-      const status = mapa[numero]
+      const status = causaPorAtajo(cmp >= cont ? "compania" : "contraparte",numero)
       if (status) asignarStatus(status, "seleccionados")
     } else {
       // Modo individual: aplicar al activo
       if (!movActivo) return
-      const mapa = movActivo.origen === "compania" ? ATAJOS_STATUS_CMP : ATAJOS_STATUS_CONT
-      const status = mapa[numero]
+      const status = causaPorAtajo(movActivo.origen,numero)
       if (status) asignarStatus(status, "activo")
     }
   }
 
-  const sinClasif = pendientes.filter((m) => !clasificacion[m.id_unico]).length
+  const sinClasif = pendientes.filter((m) => !clasificacionNuevaValida(m.origen,clasificacion[m.id_unico])).length
   const progreso = pendientes.length > 0 ? Math.round(((pendientes.length - sinClasif) / pendientes.length) * 100) : 100
   const todosVisiblesSeleccionados = filtrados.length > 0 && filtrados.every((m) => seleccionados.has(m.id_unico))
 
@@ -283,7 +265,7 @@ export default function ClasificadorPendientes({ pendientes, clasificacion, onCh
             </thead>
             <tbody>
               {filtrados.slice(0, 1000).map((m, idx) => {
-                const status = clasificacion[m.id_unico]
+                const status = clasificacionNuevaValida(m.origen,clasificacion[m.id_unico]) ? clasificacion[m.id_unico] : undefined
                 const tildado = seleccionados.has(m.id_unico)
                 const isActivo = idx === activo
                 return (
@@ -313,7 +295,7 @@ export default function ClasificadorPendientes({ pendientes, clasificacion, onCh
                         onChange={(e) => {
                           const v = e.target.value
                           const c = { ...clasificacion }
-                          if (v) c[m.id_unico] = v as StatusPendiente
+                          if (clasificacionNuevaValida(m.origen,v)) c[m.id_unico] = v
                           else delete c[m.id_unico]
                           onChange(c)
                         }}
@@ -322,7 +304,7 @@ export default function ClasificadorPendientes({ pendientes, clasificacion, onCh
                         }`}
                       >
                         <option value="">— sin clasif —</option>
-                        {(m.origen === "compania" ? STATUS_COMPANIA : STATUS_CONTRAPARTE).map((s) => (
+                        {opcionesPendiente(m.origen).map((s) => (
                           <option key={s} value={s}>{STATUS_LABELS[s]}</option>
                         ))}
                       </select>
@@ -357,8 +339,8 @@ export default function ClasificadorPendientes({ pendientes, clasificacion, onCh
           { keys: "Espacio", description: "Tildar/destildar movimiento activo", group: "Selección" },
           { keys: "Ctrl + A", description: "Tildar todos los visibles", group: "Selección" },
           { keys: "Esc", description: "Limpiar selección", group: "Selección" },
-          { keys: "1", description: "Posterior MSU (cmp) / Pendiente MSU (cont)", group: "Clasificación" },
-          { keys: "2", description: "No contraparte (cmp) / Posterior contraparte (cont)", group: "Clasificación" },
+          { keys: "1", description: "Posterior contraparte (cmp) / Pendiente MSU (cont)", group: "Clasificación" },
+          { keys: "2", description: "No contraparte (cmp) / Posterior MSU (cont)", group: "Clasificación" },
           { keys: "3", description: "Arrastre", group: "Clasificación" },
           { keys: "0", description: "Quitar status", group: "Clasificación" },
           { keys: "F", description: "Foco en el buscador", group: "General" },

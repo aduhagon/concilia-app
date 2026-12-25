@@ -25,6 +25,8 @@ BEGIN
     AND f.usuario_id::text=c.aprobado_por AND f.usuario_id<>c.usuario_id AND f.usuario_id<>c.cerrado_por
     AND f.hash_contenido=public.d002_evidence_hash(c.id))
  ), votes AS (
+  -- Preserve the legacy labels as abstention evidence. Both the TS engine and
+  -- feedback RPC reject incompatible or mixed causes; never remap old votes.
   SELECT DISTINCT v.periodo,m.origen,m.tipo_original,m.tipo_normalizado,m.moneda,
     sign(m.importe_ars)::int signo_ars,sign(m.importe_usd)::int signo_usd,m.estado_conciliacion causa
   FROM valid v JOIN public.movimientos m ON m.conciliacion_id=v.id

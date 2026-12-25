@@ -64,7 +64,7 @@ export default function PapelConciliacionView({
 
         <CategoriaCard
           titulo="Comprobantes contabilizados con fecha posterior por MSU"
-          subtitulo="Ya están contabilizados de su lado en un mes posterior"
+          subtitulo="Comprobantes del extracto de contraparte, contabilizados luego por MSU"
           cantidad={c.posterior_msu.movimientos.length}
           totalArs={c.posterior_msu.total_ars}
           totalUsd={c.posterior_msu.total_usd}
@@ -94,7 +94,7 @@ export default function PapelConciliacionView({
 
         <CategoriaCard
           titulo="Comprobantes contabilizados por contraparte con fecha posterior"
-          subtitulo="Ya los registró la contraparte en un mes posterior"
+          subtitulo="Comprobantes de MSU, contabilizados luego por la contraparte"
           cantidad={c.posterior_contraparte.movimientos.length}
           totalArs={c.posterior_contraparte.total_ars}
           totalUsd={c.posterior_contraparte.total_usd}

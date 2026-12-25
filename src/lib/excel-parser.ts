@@ -1,5 +1,6 @@
 import * as XLSX from "xlsx"
-import type { MapeoCompania, MapeoContraparte, MovimientoNorm } from "@/types"
+import type { MapeoCompania, MapeoContraparte, MovimientoNorm, MovimientoResultado, ClasificacionPendientes } from "@/types"
+import {clasificacionNuevaValida} from "./clasificacion-pendientes"
 
 // ============================================================
 // Utilidades de parseo
@@ -186,6 +187,7 @@ export function normalizarContraparte(
 
 export type OpcionesExportacion = {
   papel?: import("@/types").PapelConciliacion | null
+  clasificacion?: ClasificacionPendientes
   contraparte?: string
   periodoLabel?: string
   firmadoPor?: string
@@ -254,8 +256,10 @@ export function exportarResultadoExcel(
   XLSX.utils.book_append_sheet(wb, wsResumen, "Resumen")
 
   // Hoja movimientos por estado
-  const movHeaders = ["Origen", "Fecha", "Tipo", "Comprobante", "Clave", "Importe ARS", "Importe USD", "Moneda", "Estado", "Match ID"]
-  const movRows = resultado.movimientos.map(m => [
+  const movHeaders = ["Origen", "Fecha", "Tipo", "Comprobante", "Clave", "Importe ARS", "Importe USD", "Moneda", "Estado", "Match ID", "Causa pendiente"]
+  const filaExport = (m: MovimientoResultado) => {
+    const causa = opciones.clasificacion?.[m.id_unico]
+    return [
     m.origen,
     m.fecha?.toISOString().slice(0, 10) ?? "",
     m.tipo_original,
@@ -266,19 +270,19 @@ export function exportarResultadoExcel(
     m.moneda ?? "",
     m.estado,
     m.match_id ?? "",
-  ])
+    m.estado === "pendiente" && clasificacionNuevaValida(m.origen,causa) ? causa : "",
+    ]
+  }
+  const movRows = resultado.movimientos.map(filaExport)
 
   const wsMovs = XLSX.utils.aoa_to_sheet([movHeaders, ...movRows])
-  wsMovs["!cols"] = [{ wch: 12 }, { wch: 12 }, { wch: 30 }, { wch: 20 }, { wch: 20 }, { wch: 15 }, { wch: 15 }, { wch: 8 }, { wch: 22 }, { wch: 20 }]
+  wsMovs["!cols"] = [{ wch: 12 }, { wch: 12 }, { wch: 30 }, { wch: 20 }, { wch: 20 }, { wch: 15 }, { wch: 15 }, { wch: 8 }, { wch: 22 }, { wch: 20 }, { wch: 25 }]
   XLSX.utils.book_append_sheet(wb, wsMovs, "Movimientos")
 
   // Hoja pendientes compañía
   const pendCmp = resultado.movimientos.filter(m => m.estado === "pendiente" && m.origen === "compania")
   if (pendCmp.length > 0) {
-    const ws = XLSX.utils.aoa_to_sheet([movHeaders, ...pendCmp.map(m => [
-      m.origen, m.fecha?.toISOString().slice(0, 10) ?? "", m.tipo_original, m.comprobante_raw,
-      m.clave_calculada ?? "", m.importe_ars, m.importe_usd, m.moneda ?? "", m.estado, m.match_id ?? "",
-    ])])
+    const ws = XLSX.utils.aoa_to_sheet([movHeaders, ...pendCmp.map(filaExport)])
     ws["!cols"] = wsMovs["!cols"]
     XLSX.utils.book_append_sheet(wb, ws, "Pend. Compañía")
   }
@@ -286,10 +290,7 @@ export function exportarResultadoExcel(
   // Hoja pendientes contraparte
   const pendCont = resultado.movimientos.filter(m => m.estado === "pendiente" && m.origen === "contraparte")
   if (pendCont.length > 0) {
-    const ws = XLSX.utils.aoa_to_sheet([movHeaders, ...pendCont.map(m => [
-      m.origen, m.fecha?.toISOString().slice(0, 10) ?? "", m.tipo_original, m.comprobante_raw,
-      m.clave_calculada ?? "", m.importe_ars, m.importe_usd, m.moneda ?? "", m.estado, m.match_id ?? "",
-    ])])
+    const ws = XLSX.utils.aoa_to_sheet([movHeaders, ...pendCont.map(filaExport)])
     ws["!cols"] = wsMovs["!cols"]
     XLSX.utils.book_append_sheet(wb, ws, "Pend. Contraparte")
   }
